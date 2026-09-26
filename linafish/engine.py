@@ -132,6 +132,68 @@ ORIGIN_SOURCE = "__crystal_zero__"
 ORIGIN_FORMATION = "__origin__"
 
 
+class _TracedRLock:
+    """RLock wrapper, only built when LINAFISH_LOCK_TRACE=1.
+
+    Records wait/hold (ms) for OUTERMOST acquisitions only (reentrant
+    re-acquires are free and would swamp the numbers), logs each to stderr
+    with the caller, and keeps counters for /health.
+    """
+
+    def __init__(self, name="_eat_lock"):
+        self._lock = threading.RLock()
+        self._name = name
+        self._tl = threading.local()
+        self._stats_lock = threading.Lock()
+        self.stats = {"count": 0, "wait_ms_max": 0.0, "wait_ms_sum": 0.0,
+                      "hold_ms_max": 0.0, "hold_ms_sum": 0.0}
+
+    def __enter__(self):
+        depth = getattr(self._tl, "depth", 0)
+        if depth:
+            self._lock.acquire()
+            self._tl.depth = depth + 1
+            return self
+        f = sys._getframe(1)
+        caller = f"{os.path.basename(f.f_code.co_filename)}:{f.f_lineno}:{f.f_code.co_name}"
+        t0 = time.perf_counter()
+        self._lock.acquire()
+        t1 = time.perf_counter()
+        self._tl.depth = 1
+        self._tl.t1 = t1
+        self._tl.wait_ms = (t1 - t0) * 1000.0
+        self._tl.caller = caller
+        return self
+
+    def __exit__(self, *exc):
+        depth = self._tl.depth - 1
+        self._tl.depth = depth
+        if depth == 0:
+            hold = (time.perf_counter() - self._tl.t1) * 1000.0
+            wait = self._tl.wait_ms
+            with self._stats_lock:
+                st = self.stats
+                st["count"] += 1
+                st["wait_ms_sum"] += wait
+                st["hold_ms_sum"] += hold
+                st["wait_ms_max"] = max(st["wait_ms_max"], wait)
+                st["hold_ms_max"] = max(st["hold_ms_max"], hold)
+            print(f"[lock-trace] {self._name} caller={self._tl.caller} "
+                  f"wait_ms={wait:.2f} hold_ms={hold:.2f}", file=sys.stderr)
+        self._lock.release()
+        return False
+
+    def snapshot(self):
+        with self._stats_lock:
+            st = dict(self.stats)
+        n = st["count"] or 1
+        return {"count": st["count"],
+                "wait_ms_max": round(st["wait_ms_max"], 3),
+                "wait_ms_avg": round(st["wait_ms_sum"] / n, 3),
+                "hold_ms_max": round(st["hold_ms_max"], 3),
+                "hold_ms_avg": round(st["hold_ms_sum"] / n, 3)}
+
+
 class FishEngine:
     """The fish. MI x ache math. No keywords. Pure compression.
 
@@ -275,7 +337,9 @@ class FishEngine:
         # call back into a locked method (flush) would deadlock a plain Lock,
         # and a deadlocked fish is a fish that stops recording without
         # saying so.
-        self._eat_lock = threading.RLock()
+        # LINAFISH_LOCK_TRACE=1: traced wrapper (off by default, zero cost off).
+        self._eat_lock = (_TracedRLock() if os.environ.get("LINAFISH_LOCK_TRACE") == "1"
+                          else threading.RLock())
         self._eat_save_counter = 0
         # Reentrancy guard for signal-triggered flush_commit (codex round-2
         # 2026-05-02 BLOCKING). _save_state can be interrupted between
@@ -3576,6 +3640,9 @@ class FishEngine:
                 "r_n_latest": self.r_n_history[-1] if self.r_n_history else None,
                 "r_n_trend": self.r_n_history[-5:] if self.r_n_history else [],
             }
+
+        if isinstance(self._eat_lock, _TracedRLock):
+            health_data["lock_trace"] = self._eat_lock.snapshot()
 
         return json.dumps(health_data, indent=2)
 
