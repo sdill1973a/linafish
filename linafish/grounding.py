@@ -53,6 +53,13 @@ STOPWORDS = frozenset({
 })
 
 
+# Sparse-route band (see sparse_verdict). Chosen by argument before measuring, then checked on a held-out fixture:
+# real name + one nonsense word is at most 0.5 coverage by construction, so "grounded" must sit above that with margin.
+SPARSE_GROUNDED_COVERAGE = 0.75   # the top hit holds at least three quarters of the query's information
+SPARSE_GROUNDED_SEQUENCE = 0.50   # and at least half of the query's content-word pairs appear next to each other in it
+SPARSE_MIN_COVERAGE = 0.25        # below this a crystal is not a match at all (also the match_count floor)
+
+
 def informative_tokens(text, vectorizer):
     """Lowercase alpha tokens worth grounding a query against.
 
@@ -127,6 +134,32 @@ def pair_evidence(tokens, vectorizer):
             evidence = math.log1p(count) * spec
             out.append((a, b, count, evidence))
     return out
+
+
+def sparse_verdict(query_tokens, doc_tokens, coverage, unknown_terms):
+    """Band for the sparse route, from what the top hit actually holds. The dense gamma floor cannot be used here: a
+    short query's probe against a stored vector scores 0.02-0.46 even on a verbatim match, so every band came out thin.
+
+    coverage: the top hit's idf-weighted share of the query (SparseIndex.coverage). sequence: of the query's adjacent
+    content-word pairs, the fraction also adjacent in the hit; it separates a sentence that is THERE from words that
+    merely exist. grounded needs both; a word the fish has never seen, or a single content word, caps at thin.
+    Means WELL-ATTESTED in the text, not TRUE."""
+    def pairs(tokens):
+        content = [t for t in tokens if t not in STOPWORDS]
+        return list(zip(content, content[1:]))
+    q_pairs = pairs(query_tokens)
+    doc_pairs = set(pairs(doc_tokens))
+    sequence = sum(p in doc_pairs for p in q_pairs) / len(q_pairs) if q_pairs else 0.0
+    if coverage < SPARSE_MIN_COVERAGE:
+        band = "ungrounded"
+    elif unknown_terms or not q_pairs:
+        band = "thin"
+    elif coverage >= SPARSE_GROUNDED_COVERAGE and sequence >= SPARSE_GROUNDED_SEQUENCE:
+        band = "grounded"
+    else:
+        band = "thin"
+    return {"band": band, "coverage": round(coverage, 4), "sequence": round(sequence, 4),
+            "unknown_terms": list(unknown_terms)[:8]}
 
 
 def verdict(text, vectorizer, recent_texts=None, gamma=None, gamma_floor=0.885):

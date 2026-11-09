@@ -56,7 +56,7 @@ def test_engine_taste_sparse_schema_and_tail_growth(monkeypatch):
         assert {"id", "text", "source", "ts", "relevance", "keywords"} <= set(r["matches"][0])
         assert "caroline" in r["matches"][0]["text"].lower()
         assert r["grounding"]["band"] in ("grounded", "thin", "ungrounded", "thin-recent")
-        assert r["grounding"]["route"] == "sparse" and "gamma" in r["grounding"] or r["grounding"]["band"] != "grounded"
+        assert r["grounding"]["route"] == "sparse" and "coverage" in r["grounding"]
         n_before = e._sparse.n_docs
         e.eat("A brand new sentence about a zeppelin over the harbour at midnight.", source="test")
         r2 = e.taste_sparse("zeppelin harbour", top=1)
@@ -70,3 +70,39 @@ def test_engine_taste_sparse_schema_and_tail_growth(monkeypatch):
         monkeypatch.delenv("LINAFISH_TASTE_SPARSE")
         r4 = e.taste_dict("zeppelin harbour", top=1)
         assert "route" not in r4.get("grounding", {})          # dense route is unmarked, as before
+
+
+CAN_FAIL_DOCS = ["Marlow repaired the lantern near the harbour at dawn.", "Tessaly carried a ledger to the quarry after supper.",
+                 "The barrel that Oswin painted stayed at the mill in the rain.", "Hadley counted the rope beside the ferry on market day.",
+                 "Corvin sold the anvil at the chapel during the frost.", "Sabine washed a kettle near the granary before noon."] * 3
+
+
+def _can_fail_engine(td):
+    e = FishEngine(state_dir=Path(td), name="can-fail")
+    for d in CAN_FAIL_DOCS:
+        e.eat(d, source="test")
+    return e
+
+
+def test_sparse_band_and_relevance_can_fail_both_ways():
+    with tempfile.TemporaryDirectory() as td:
+        e = _can_fail_engine(td)
+        real = e.taste_sparse("Corvin sold the anvil at the chapel during the frost.", top=3)
+        assert real["grounding"]["band"] == "grounded" and real["matches"][0]["relevance"] >= 0.75
+        invented = e.taste_sparse("Hadley washed the barrel at the quarry before dawn.", top=3)
+        assert invented["ok"] and invented["grounding"]["band"] != "grounded"
+        assert invented["matches"][0]["relevance_relative"] == 1.0 and invented["matches"][0]["relevance"] < 1.0
+        nonsense = e.taste_sparse("Corvin flombic", top=3)
+        assert nonsense["grounding"]["band"] != "grounded" and nonsense["grounding"]["unknown_terms"] == ["flombic"]
+        assert nonsense["matches"][0]["relevance"] <= 0.5
+        gib = e.taste_sparse("xqzvt blorptk wuzzlefrim", top=3)
+        assert gib["ok"] is False and gib["grounding"]["band"] == "ungrounded"
+
+
+def test_sparse_match_count_is_not_the_candidate_count():
+    with tempfile.TemporaryDirectory() as td:
+        e = _can_fail_engine(td)
+        r = e.taste_sparse("the anvil chapel frost and the kettle of the quarry", top=3)
+        assert 0 < r["match_count"] <= r["candidate_count"]
+        common = e.taste_sparse("the", top=3)              # a stopword hits every doc holding it; idf says little
+        assert common["candidate_count"] >= common["match_count"]

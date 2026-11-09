@@ -3100,7 +3100,7 @@ class FishEngine:
             idx.add(c.text or "")
         return idx
 
-    def _grounding_verdict(self, text: str, top_gamma: float) -> dict:
+    def _grounding_verdict(self, text: str, top_gamma: Optional[float]) -> dict:
         """The composition verdict both taste routes attach. Never allowed to break taste: a synthetic result on any
         failure, not a raised exception. ``top_gamma`` is the top match's whole-query similarity; no match is 0.0, NOT
         None — passing None made the composition floor skip its own guard, so a query that resonated with NOTHING could
@@ -3121,40 +3121,42 @@ class FishEngine:
         except Exception as e:
             return {"band": "error", "error": str(e)}
 
-    def _sparse_grounding(self, text: str, ranked) -> dict:
-        """Composition gamma for the sparse route: the dense probe of the query against the top sparse hit's vector.
-        No hit, or a probe with no vector, is gamma 0.0 (zero resonance, the conservative direction)."""
-        top_gamma = 0.0
-        try:
-            if ranked:
-                probe = v3_crystallize(text, self.fish.vectorizer, source="query", vocab=self.fish.vocab)
-                top = self.fish.crystals[ranked[0][0]]
-                vec = top.mi_vector if top.mi_vector else top.resonance
-                if probe and probe.mi_vector and vec:
-                    top_gamma = float(gamma(probe.mi_vector, vec))
-        except Exception:
-            top_gamma = 0.0
-        g = self._grounding_verdict(text, top_gamma)
+    def _sparse_grounding(self, text: str, ranked, cov: dict, unknown: list) -> dict:
+        """The sparse route's band: what the top hit holds of the query (``grounding.sparse_verdict``). The pair-evidence
+        fields and the recency lift come from the shared verdict; the gamma floor does not apply here (None)."""
+        g = self._grounding_verdict(text, None)
         g["route"] = "sparse"
+        if g.get("band") == "error":
+            return g
+        tokenize = self.fish.vectorizer.tokenize
+        top_i = ranked[0][0] if ranked else None
+        sv = grounding.sparse_verdict(tokenize(text), tokenize(self.fish.crystals[top_i].text or "") if ranked else [],
+                                      cov.get(top_i, 0.0), unknown)
+        if sv["band"] == "ungrounded" and g.get("recent_support", 0.0) >= 0.5:
+            sv["band"] = "thin-recent"
+        g.update(sv)
         return g
 
     def taste_sparse(self, text: str, top: int = 5,
                      no_heat: bool | None = None) -> dict:
-        """``taste_dict`` over the sparse key: same schema, same terminal reasons. ``relevance`` is the BM25 score
-        scaled by the best hit (1.0 = best), ``match_count`` is the number of crystals sharing a known term.
-        ``grounding`` is the same composition verdict as the dense route (pair evidence from the vectorizer, which does
-        not depend on how the hits were ranked), with gamma = the dense similarity of the query probe to the top
-        sparse hit, and ``route: "sparse"`` so a reader can tell which key answered. Until 2026-10-18 this was
-        ``"unscored"`` — the briefing told every agent to honor a band the sparse route did not carry."""
+        """``taste_dict`` over the sparse key: same schema, same terminal reasons. Hits are ranked by BM25, but
+        ``relevance`` is the share of the query's information the crystal holds (``SparseIndex.coverage``, 0..1,
+        comparable across queries), so list order and relevance can differ. ``relevance_relative`` is the old BM25/best
+        number (top hit always 1.0). ``match_count`` counts crystals at or above ``grounding.SPARSE_MIN_COVERAGE``;
+        ``candidate_count`` is the old count of crystals sharing any known term. ``grounding`` carries the sparse band
+        (``grounding.sparse_verdict``) with ``route: "sparse"``, also on the no_signal path (ungrounded)."""
         total = len(self.fish.crystals)
         if not self.fish.crystals:
             return {"ok": False, "reason": "empty_fish", "query_keywords": [], "match_count": 0,
                     "total_crystals": 0, "matches": []}
         idx = self._sparse_index()
         terms = idx.query_terms(text)
+        cov, unknown = idx.coverage(text)
         if not terms:
-            return {"ok": False, "reason": "no_signal", "query_keywords": [], "match_count": 0,
-                    "total_crystals": total, "matches": []}
+            return {"ok": False, "reason": "no_signal", "query_keywords": [], "match_count": 0, "candidate_count": 0,
+                    "total_crystals": total, "matches": [],
+                    "grounding": {"band": "ungrounded", "route": "sparse", "coverage": 0.0, "sequence": 0.0,
+                                  "unknown_terms": unknown[:8]}}
         ranked = idx.score(text, top=top)
         best = ranked[0][1] if ranked else 0.0
         matches = []
@@ -3162,13 +3164,15 @@ class FishEngine:
         for i, s in ranked:
             c = self.fish.crystals[i]
             matches.append({"id": c.id, "text": c.text or "", "source": c.source or "", "ts": c.ts or "",
-                            "relevance": round(float(s / best), 4) if best else 0.0,
+                            "relevance": round(cov.get(i, 0.0), 4),
+                            "relevance_relative": round(float(s / best), 4) if best else 0.0,
                             "keywords": list(c.keywords) if c.keywords else []})
             top_ids.add(c.id)
         self._record_feedback_hits(top_ids, no_heat=no_heat)
-        return {"ok": True, "query_keywords": terms[:8], "match_count": idx.candidates(text),
-                "total_crystals": total, "matches": matches,
-                "grounding": self._sparse_grounding(text, ranked)}
+        return {"ok": True, "query_keywords": terms[:8],
+                "match_count": sum(1 for v in cov.values() if v >= grounding.SPARSE_MIN_COVERAGE),
+                "candidate_count": len(cov), "total_crystals": total, "matches": matches,
+                "grounding": self._sparse_grounding(text, ranked, cov, unknown)}
 
     def taste_dict(self, text: str, top: int = 5,
                    no_heat: bool | None = None) -> dict:

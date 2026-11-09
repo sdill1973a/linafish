@@ -129,6 +129,25 @@ class SparseIndex:
             ranked = [kv for kv in ranked if kv[1] > floor]
         return ranked[:top] if top else ranked
 
+    def coverage(self, text: str) -> Tuple[Dict[int, float], List[str]]:
+        """Absolute match strength, comparable across queries: ({doc: share of the query's information it holds},
+        the query's unknown terms). Each distinct query term weighs its idf; a term the index has never seen weighs the
+        largest idf possible (df=0), so it counts against every document instead of being dropped. Dropping it is what
+        made "real name + nonsense" a perfect score. 0..1, 1.0 = this crystal holds every term; documents holding none
+        are absent."""
+        terms = set(self.tokenize(text or ""))
+        if not terms or not self.n_docs:
+            return {}, []
+        unknown = sorted(t for t in terms if t not in self)
+        total = sum(self.idf(t) for t in terms if t in self) + len(unknown) * math.log(1.0 + (self.n_docs + 0.5) / 0.5)
+        cov: Dict[int, float] = {}
+        for t in terms:
+            if t in self:
+                w = self.idf(t) / total
+                for i in self._postings(t)[0]:
+                    cov[i] = cov.get(i, 0.0) + w
+        return cov, unknown
+
     def candidates(self, text: str) -> int:
         """How many documents share at least one known term with the query."""
         s = set()
