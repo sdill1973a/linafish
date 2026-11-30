@@ -32,6 +32,10 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 - A slimmed basis file records `basis_slim` (the words it keeps) and does not trigger the
   "pairs dropped at save" warning.
 - `LINAFISH_SLIM_BASIS=0` keeps the full basis.
+- **The tokenizer skips encoded blobs.** A run of 200+ non-space characters (an image or file
+  stored as text: base64, a `data:` URI) is never a word, but split into alpha pieces it fed a
+  real fish ~1,000 such passages and 950,000 junk "words". `tokenize` now skips those runs;
+  ordinary text, paths and URLs under 200 characters tokenize as before.
 
 ## [2.5.0] - 2026-11-29
 

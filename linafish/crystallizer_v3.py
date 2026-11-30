@@ -689,6 +689,9 @@ def protected_vocab():
     return terms or None
 
 
+_BLOB_RUN = re.compile(r"\S{200,}")
+
+
 class MIVectorizer:
     """Compute mutual information vectors from token co-occurrence.
 
@@ -749,8 +752,12 @@ class MIVectorizer:
 
     def tokenize(self, text: str) -> List[str]:
         """Default tokenizer: lowercase alpha tokens.
-        Override for non-text substrates."""
-        return re.findall(r'[a-z]+', text.lower())
+        Override for non-text substrates.
+
+        2.5.1: a run of 200+ non-space characters is skipped first. That is an image or
+        file stored as text (base64, a data: URI), never a word; split into alpha pieces
+        it filled one real fish with 950K junk "words" and 14.9M pair counts."""
+        return re.findall(r'[a-z]+', _BLOB_RUN.sub(' ', text).lower())
 
     def feed(self, text: str):
         """Feed a document to build co-occurrence statistics."""

@@ -152,3 +152,14 @@ def test_off_switch(tmp_path, monkeypatch):
     assert not e.fish.vectorizer.basis_slim
     vocab = set(e.fish.vocab)
     assert any(a not in vocab and b not in vocab for a, b in e.fish.vectorizer.pair_counts)
+
+
+def test_tokenize_skips_encoded_blobs():
+    import base64, os as _os
+    blob = base64.b64encode(_os.urandom(3000)).decode()
+    v = MIVectorizer()
+    text = "The garden needs water. " + blob + " Prune the roses in winter."
+    assert v.tokenize(text) == v.tokenize("The garden needs water. Prune the roses in winter.")
+    # a long real path or URL under 200 chars still tokenizes
+    url = "https://example.com/" + "a/" * 60
+    assert "example" in v.tokenize(url)
