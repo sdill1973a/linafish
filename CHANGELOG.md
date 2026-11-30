@@ -12,6 +12,12 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ## [Unreleased]
 
+### Fixed
+
+- A lockfile left by a dead writer is now stolen instead of stalling every state write for the full timeout (#91). A live or unknown holder is still waited on; the timeout error says which.
+- `/shutdown` no longer claims "nssm will restart"; it says restart is up to your supervisor (#55).
+- `tomli` is now declared as a dependency on Python 3.10 (the heart needs a TOML parser there). The "no dependencies" promise holds for 3.11+.
+
 ## [2.4.2] - 2026-11-14
 
 The grounding band can say `grounded` again, and the package says only what is true
