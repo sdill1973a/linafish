@@ -327,3 +327,35 @@ def test_new_topic_without_self_gamma_drift_still_adapts(tmp_path):
     results = [e.eat(" ".join(rnd.choices(pool, k=14)) + ".", source="b") for _ in range(40)]
     fired = [d for d in _drifts(results) if d.get("adopted") or d.get("stale")]
     assert fired and fired[0].get("novel", 0) >= 0.15
+
+
+# ---------------------------------------------------------------- 11
+def test_log_offsets_survive_an_in_eat_adoption(tmp_path):
+    """An adoption rewrites the crystal log; every crystal's _log_off must follow, or the next
+    repersist_tail (eat_many tail) refuses and formations/couplings never reach disk."""
+    e = FishEngine(state_dir=tmp_path, name="t", drift_floor=1.01, drift_min_docs=1, drift_min_frac=0.0)
+    for t in GARDEN[:3]:
+        e.eat(t, source="a")
+    r = e.eat(GARDEN[3], source="a")
+    assert (r.get("drift") or {}).get("adopted"), r
+    data = open(e.fish.crystal_log_path, "rb").read()
+    starts, pos = [], 0
+    for line in data.splitlines(keepends=True):
+        starts.append(pos)
+        pos += len(line)
+    assert [c._log_off for c in e.fish.crystals] == starts
+    e.eat_many(GARDEN[4:7], source="b")
+    assert e.degraded["repersist_tail"] == 0
+
+
+# ---------------------------------------------------------------- 12
+def test_duplicate_does_not_feed_learner_or_open_a_check(tmp_path):
+    e = FishEngine(state_dir=tmp_path, name="t", dedupe=True)
+    for t in GARDEN[:5]:
+        e.eat(t, source="a")
+    n = e.fish.live_vectorizer.doc_count
+    r = e.eat(GARDEN[0], source="a")
+    assert r["crystals_added"] == 0 and r["reason"] == "duplicate" and "drift" not in r
+    assert e.fish.live_vectorizer.doc_count == n
+    e.eat_many(GARDEN[:5], source="a")
+    assert e.fish.live_vectorizer.doc_count == n

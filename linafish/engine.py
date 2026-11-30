@@ -842,6 +842,14 @@ class FishEngine:
             protect=protected_vocab(),
         )
 
+    def _not_held(self, texts: List[str]) -> List[str]:
+        """With dedupe on, drop texts the fish already holds: a duplicate must not feed the learner."""
+        if not self.fish.dedupe:
+            return texts
+        from .crystallizer_v3 import _content_hash, _scrub_unencodable
+        held = self.fish._seen_hashes
+        return [t for t in texts if _content_hash(_scrub_unencodable(t)) not in held]
+
     def _has_basis(self) -> bool:
         return bool(self.fish.frozen and self.fish.vocab)
 
@@ -2441,6 +2449,13 @@ class FishEngine:
             if not self._pre_assessed and HAS_ASSESSMENT:
                 self.pre_assess([text])
 
+            # A duplicate must not feed the learner or open a drift check (dedupe is B's invariant).
+            if self.fish.dedupe:
+                from .crystallizer_v3 import _content_hash, _scrub_unencodable
+                if _content_hash(_scrub_unencodable(text)) in self.fish._seen_hashes:
+                    return {"crystals_added": 0, "total_crystals": len(self.fish.crystals),
+                            "reason": "duplicate"}
+
             # Phase 1: Learn co-occurrence stats
             self.fish.learn([text])
 
@@ -2603,7 +2618,7 @@ class FishEngine:
             self.pre_assess(valid)
 
         # Phase 1: Learn co-occurrence once across the full batch
-        self.fish.learn(valid)
+        self.fish.learn(self._not_held(valid))
 
         # Phase 2: first election once (a fish with no axes yet); an existing basis is kept for the
         # whole batch and the drift check runs ONCE after the loop.
@@ -2714,7 +2729,7 @@ class FishEngine:
 
         # Phase 1: Learn all texts (build co-occurrence stats)
         import logging as _log; _log.getLogger(__name__).debug(f"Learning {total} documents...")
-        self.fish.learn(texts)
+        self.fish.learn(self._not_held(texts))
 
         # Phase 2: Freeze with assessment-informed d and seeds
         # seed_terms/seed_weight kept defined here for the seed_label log

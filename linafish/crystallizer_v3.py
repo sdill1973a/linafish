@@ -2451,6 +2451,8 @@ class UniversalFish:
             shutil.copyfile(log, bak)
         tmp = log + ".rewrite-tmp"
         n = 0
+        offs = []
+        pos = 0
         with open(tmp, 'w', encoding='utf-8') as f:
             for c in self.crystals:
                 s = json.dumps(c.to_dict(), default=str, ensure_ascii=False)
@@ -2459,6 +2461,8 @@ class UniversalFish:
                 except UnicodeEncodeError:
                     s = json.dumps(c.to_dict(), default=str, ensure_ascii=True)
                 f.write(s + '\n')
+                offs.append(pos)
+                pos += len((s + '\n').encode('utf-8'))
                 n += 1
             f.flush()
             os.fsync(f.fileno())  # survive power loss, not just process death
@@ -2481,6 +2485,10 @@ class UniversalFish:
                 f"{n} written, {len(self.crystals)} in memory) — "
                 + ("backup restored" if backed_up else
                    "no pre-existing log, NO BACKUP TO RESTORE"))
+        # The file just changed under every crystal: repersist_tail() seeks by these offsets, so
+        # they must describe the bytes actually written (a stale offset makes its self-check refuse).
+        for c, o in zip(self.crystals, offs):
+            c._log_off = o
         return n
 
     def crystallize_batch(self, texts: List[str], source: str = "unknown",
