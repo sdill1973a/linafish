@@ -133,19 +133,42 @@ def test_same_basis_exact_self_match_is_one(tmp_path):
 
 
 # ---------------------------------------------------------------- 3
+_CLOSED = ("seed soil water root leaf stem bloom petal vine bean tomato pepper squash herb basil mint "
+           "sage thyme rake spade hoe trowel shed fence bed row plot pot tray frost rain sun shade heat "
+           "cool dry wet damp mulch compost manure sand clay loam stone path gate arch trellis stake "
+           "twine bud shoot sprout grow plant sow reap pick prune weed water").split()
+
+
+def _closed_text(rnd):
+    return " ".join(rnd.choices(_CLOSED, k=14)) + "."
+
+
 def test_stable_topic_many_eats_zero_adoptions(tmp_path, monkeypatch):
+    import random
+    rnd = random.Random(0)
     monkeypatch.setenv("LINAFISH_DRIFT_MIN_DOCS", "4")
     e = FishEngine(state_dir=tmp_path, name="t")
-    for i in range(40):
-        e.eat(_ramp_text(i), source="g")
+    for _ in range(80):
+        e.eat(_closed_text(rnd), source="g")
     epoch0 = e.fish.epoch
-    results = [e.eat(_ramp_text(i), source="g") for i in range(40, 140)]
+    results = [e.eat(_closed_text(rnd), source="g") for _ in range(100)]
     drifts = _drifts(results)
     checked = [d for d in drifts if d.get("checked")]
-    assert len(checked) >= 5, "the check barely ran; the test would prove the gate hid it"
+    gate = max(4, -(-5 * e.fish.vectorizer.doc_count // 100))
+    assert 5 <= len(checked) <= 100 // 4 + 2, f"gate not re-armed: {len(checked)} checks in 100 eats"
     assert not any(d.get("adopted") for d in drifts)
     assert e.fish.epoch == epoch0
-    print(f"stable topic: {len(checked)} checks in 100 eats, min drift {min(d['drift'] for d in checked):.3f}")
+    print(f"stable closed-vocab: {len(checked)} checks/100 eats (gate~{gate}), min drift "
+          f"{min(d['drift'] for d in checked):.3f}")
+
+
+def test_gate_persists_across_reload(tmp_path):
+    e = FishEngine(state_dir=tmp_path, name="t")
+    for t in GARDEN:
+        e.eat(t, source="a")
+    e._save_state()
+    e2 = FishEngine(state_dir=tmp_path, name="t")
+    assert e2.fish.last_drift_check_docs == e.fish.last_drift_check_docs is not None
 
 
 # ---------------------------------------------------------------- 4
@@ -168,6 +191,7 @@ def test_large_fish_marks_stale_and_revectorize_clears(tmp_path):
     assert "vectors_stale" in json.loads(e.health())
     assert json.loads(e.health())["vectors_stale"]["reason"]
 
+    assert self_recall(e, GARDEN) >= 13, "a large fish buried batch A while stale (it must keep its old basis)"
     e2 = FishEngine(state_dir=tmp_path, name="t", revec_sync_max=10)
     assert e2.fish.vectors_stale, "stale did not persist across reload"
 
@@ -216,9 +240,9 @@ def test_re_eat_and_go_batch_route_through_adopt(tmp_path, monkeypatch):
     calls = []
     orig = FishEngine._adopt_basis
 
-    def spy(self, candidate_vocab, reason, drift=None):
+    def spy(self, candidate_vocab, reason, drift=None, revectorize=None):
         calls.append(reason)
-        return orig(self, candidate_vocab, reason, drift)
+        return orig(self, candidate_vocab, reason, drift, revectorize)
 
     monkeypatch.setattr(FishEngine, "_adopt_basis", spy)
 
@@ -252,8 +276,9 @@ def test_re_eat_and_go_batch_route_through_adopt(tmp_path, monkeypatch):
     corpus.mkdir()
     for i in range(210):
         (corpus / f"n{i:03d}.md").write_text(_ramp_text(i) + " " + _ramp_text(i + 300) + "\n")
+    n1 = len(calls)
     quickstart.go(source=str(corpus), name="g", state_dir=str(tmp_path / "go"), serve=False)
-    assert "first" in calls, calls
+    assert "first" in calls[n1:], calls
     assert not stray, f"fish.vocab assigned outside the adoption primitive by: {stray}"
 
 
@@ -275,6 +300,7 @@ def test_cli_eat_prints_revectorize_hint_when_stale(tmp_path):
                         text=True, stdin=subprocess.DEVNULL, timeout=300)
     assert r1.returncode == 0 and r2.returncode == 0, (r1.stderr, r2.stderr)
     assert "linafish revectorize" not in r1.stdout
+    assert "basis re-elected" not in r1.stdout, r1.stdout
     assert "linafish revectorize" in r2.stdout, r2.stdout
 
 

@@ -1190,6 +1190,7 @@ class MIVectorizer:
             'pair_counts_total': total_pairs,
             'pair_counts_true_total': true_total,
             'pair_mass_true_total': true_mass,
+            'basis_epoch': getattr(self, 'basis_epoch', None),
         }
         _atomic_write_json(path, data)
 
@@ -1220,6 +1221,7 @@ class MIVectorizer:
                 path,
             )
             return
+        self.basis_epoch = data.get('basis_epoch')
         self.token_counts = Counter(data.get('token_counts', {}))
         self.pair_counts = Counter({
             tuple(k.split('|')): v
@@ -1750,6 +1752,8 @@ class UniversalFish:
         # {"since_epoch", "reason", "at", "crystals", "drift"} - a large fish that earned a new
         # basis but has not paid the O(N) revectorize yet. Persisted in {name}_v3_state.json.
         self.vectors_stale: Optional[dict] = None
+        # live.doc_count at the last drift check / adoption; re-arms the growth gate. Persisted.
+        self.last_drift_check_docs: Optional[int] = None
         # Durable living-vocabulary mode. Unlike `frozen` (transient —
         # recomputed every load/learn), `living_vocab` persists: once a
         # fish is living, it stays living across reloads.
@@ -1841,6 +1845,15 @@ class UniversalFish:
                 self.living_vocab = state.get('living_vocab', False)
                 _vs = state.get('vectors_stale')
                 self.vectors_stale = _vs if isinstance(_vs, dict) else None
+                _ld = state.get('last_drift_check_docs')
+                self.last_drift_check_docs = _ld if isinstance(_ld, int) else None
+                # A kill between adopt_basis's file write and the state save leaves the basis file
+                # one epoch ahead of the state: the vocab no longer matches the statistics.
+                _be = getattr(self.vectorizer, 'basis_epoch', None)
+                if (_be is not None and _be != self.epoch and not self.vectors_stale):
+                    self.vectors_stale = {"since_epoch": self.epoch, "reason": "basis/state mismatch",
+                                          "at": datetime.now(timezone.utc).isoformat(),
+                                          "crystals": 0, "drift": None}
                 self.sealed = state.get('sealed', False)
                 self.sealed_at = state.get('sealed_at', None)
                 # Restore the private language. Best-effort by contract: the engine's
@@ -2092,10 +2105,11 @@ class UniversalFish:
                 'vocab': self.vocab,
                 'living_vocab': self.living_vocab,
                 'vectors_stale': self.vectors_stale,
+                'last_drift_check_docs': self.last_drift_check_docs,
                 'sealed': self.sealed,
                 'sealed_at': self.sealed_at,
-                'doc_count': self.live_vectorizer.doc_count,
-                'basis_doc_count': self.vectorizer.doc_count,
+                'doc_count': self.vectorizer.doc_count,
+                'live_doc_count': self.live_vectorizer.doc_count,
                 'crystal_count': len(self.crystals),
                 'pending_count': len(self.pending),
                 # The private language, so it survives a restart. Before this the
@@ -2148,14 +2162,16 @@ class UniversalFish:
         would, and leaves the on-disk basis byte-identical to the in-memory one), then install
         ``vocab``, mark frozen, bump the epoch, refresh the parser's MI context.
         """
+        self.live_vectorizer.basis_epoch = self.epoch + 1     # stamped into the file (see _load_state)
         self.live_vectorizer.save(self.vectorizer_path)
         basis = MIVectorizer()
         basis.load(self.vectorizer_path)
         if basis.doc_count != self.live_vectorizer.doc_count:
-            # The file did not round-trip (load() is best-effort and returns empty on a bad
-            # read). A silently empty basis would bury everything; fall back to a copy.
-            import copy
-            basis = copy.deepcopy(self.live_vectorizer)
+            # load() is best-effort and returns empty on a bad read; a silently empty basis would
+            # bury everything, so fail loud and leave the old basis, vocab and epoch untouched.
+            raise RuntimeError(
+                f"adopt_basis: {self.vectorizer_path} did not round-trip "
+                f"({basis.doc_count} docs read, {self.live_vectorizer.doc_count} written)")
         self.vectorizer = basis
         self.vocab = vocab
         self.frozen = True

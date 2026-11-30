@@ -228,3 +228,17 @@ def test_revectorize_keeps_the_emerging_door(tmp_path):
     vec = eng.fish.live_vectorizer
     assert vec.track_emergence, "revectorize turned the door off"
     assert vec.emerge_recent("zorbification") > 0, "emergence history was wiped by revectorize"
+
+
+def test_living_default_knobs_burst_term_enters_at_adoption(tmp_path):
+    """Default knobs, mature living fish + 12 burst docs: once an adoption has happened the term
+    is in the vocab (it enters AT adoption, not on the eat that introduced it)."""
+    eng = FishEngine(state_dir=tmp_path, name="dflt", living_vocab=True)
+    for i in range(60):
+        eng.eat(_steady_doc(i), source="t")
+    epoch0 = eng.fish.epoch
+    for i in range(12):
+        eng.eat(_burst_doc("zorbification", i), source="t")
+    eng._adopt_basis(eng._candidate_vocab(), "test")
+    assert eng.fish.epoch > epoch0
+    assert "zorbification" in eng.fish.vocab

@@ -121,8 +121,9 @@ def cmd_eat(args):
         print(f"  {skipped} passages already held (skipped)")
     print(f"  {result.get('formations', 0)} formations")
     _drift = result.get("drift") or {}
-    if _drift.get("adopted"):
-        _what = "marked stale" if _drift.get("stale") else f"revectorized {len(engine.fish.crystals)} crystals"
+    if _drift.get("adopted") and _drift.get("reason") != "first":
+        _what = ("marked stale" if _drift.get("stale")
+                 else f"revectorized {_drift.get('crystals_revectorized', 0)} crystals")
         print(f"  basis re-elected (drift {_drift.get('drift')}) — {_what}")
     if engine.fish.vectors_stale:
         print(f"  run: linafish revectorize -n {engine.name} --state-dir {engine.state_dir}")
@@ -2713,14 +2714,16 @@ def cmd_doctor(args):
                 print(f"  (could not read crystals: {e})")
 
         # -- Stale vectors (2.5): a large fish that earned a new basis but was not revectorized --
-        try:
-            _st = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
-            _vs = _st.get("vectors_stale") if isinstance(_st, dict) else None
-            if _vs:
-                print(f"  [!] STALE vectors since epoch {_vs.get('since_epoch')}: {_vs.get('reason')}")
-                print(f"      run: linafish revectorize -n {args.name} --state-dir {state_dir}")
-        except Exception as e:
-            print(f"    (could not read stale flag: {e})")
+        for _sf in sorted(state_dir.glob("*_v3_state.json")):
+            try:
+                _st = json.loads(_sf.read_text(encoding="utf-8"))
+                _vs = _st.get("vectors_stale") if isinstance(_st, dict) else None
+                if _vs:
+                    _fn = _sf.name[:-len("_v3_state.json")]
+                    print(f"  [!] fish '{_fn}': STALE vectors since epoch {_vs.get('since_epoch')}: {_vs.get('reason')}")
+                    print(f"      run: linafish revectorize -n {_fn} --state-dir {state_dir}")
+            except Exception as e:
+                print(f"    (could not read stale flag in {_sf.name}: {e})")
 
         # -- Heart liveness (2.0 invariant 6) --
         # Fail-silent + quiet-is-valid compose into an organ whose permanent

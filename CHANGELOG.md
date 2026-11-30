@@ -41,16 +41,17 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
   (`FishEngine._adopt_basis`) - on the first eat, on re-eat, on `revectorize`, and when a sampled
   self-gamma drift check says the fish has moved topic. Stored vectors, new vectors and query probes
   all read the same object, so exact self-recall is 1.0 by construction. A fish under
-  `LINAFISH_REVEC_SYNC_MAX` crystals (default 5000) revectorizes on adoption; a larger one keeps its
-  vectors and is marked **stale**: `taste_dict` always carries `"stale"` (plus `stale_reason`,
+  `LINAFISH_REVEC_SYNC_MAX` crystals (default 2000) revectorizes on adoption; a larger one keeps its OLD basis
+  (nothing is buried) and is marked **stale** until `linafish revectorize` adopts the new one: `taste_dict` always carries `"stale"` (plus `stale_reason`,
   `stale_since_epoch`), `taste()` prepends a `[stale]` line, `health()` carries `vectors_stale` and
   `live_doc_count`, `linafish eat` and `doctor` print the `linafish revectorize` hint. `revectorize`
   clears it (not if a crystal failed to revectorize). Old fish load with their stored statistics as
   the basis and are not stale; a new `mi_vectorizer_live.json` holds the learner.
-  Knobs (env or `FishEngine` kwarg): `LINAFISH_REVEC_SYNC_MAX` (5000), `LINAFISH_DRIFT_MIN_DOCS` (8),
+  Knobs (env or `FishEngine` kwarg): `LINAFISH_REVEC_SYNC_MAX` (2000), `LINAFISH_DRIFT_MIN_DOCS` (8),
   `LINAFISH_DRIFT_MIN_FRAC` (0.05), `LINAFISH_DRIFT_SAMPLE` (16), `LINAFISH_DRIFT_FLOOR` (0.75).
   `_re_eat_locked` and the `go` batch path (re-elected and never revectorized) route through the same
   primitive.
+- living_vocab fish now grow at basis adoption, not on every eat — per-eat growth buried old memories (2.4.2 Known); large living fish flag stale until `linafish revectorize` runs.
 
 ## [2.4.2] - 2026-11-14
 
