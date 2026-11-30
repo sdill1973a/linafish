@@ -10,7 +10,7 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ---
 
-## [Unreleased]
+## [2.5.0] — unreleased
 
 ### Fixed
 
@@ -161,6 +161,7 @@ changes by default.
   withdraws the AI-judged results, and that is the one a new reader should land on.
 
 ### Known (measured 2026-11-14, not fixed — a design call, see the release review)
+**Fixed in 2.5.0** — see "The second-eat burial" under [2.5.0] above; this block stays as the record of the measurement.
 - **Every re-freeze makes earlier crystals lose to the newest batch.** `eat_path` and
   per-text `eat` re-elect the vocabulary and bump the epoch on every call (a served
   21K-crystal fish reads epoch 40,210). Stored vectors keep the statistics of the day
