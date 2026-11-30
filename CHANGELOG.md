@@ -12,6 +12,15 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ## [Unreleased]
 
+### Fixed
+
+- `linafish go` now commits its work (`go: <name> | N documents, M new passages | ...`), so a later
+  `eat` followed by `revert` no longer deletes the whole fish. `eat` commits name their source
+  (`ate: <file> | 21c 5f | +15`). `revert` says what it will drop and warns when the fish would be
+  empty; `revert` without `-n` discovers the fish like `history`/`diff`.
+- Bare `linafish eat` skips byte-identical passages by default (#54) and says
+  `N passages already held (skipped)`; `--allow-duplicates` restores the old behaviour.
+
 ## [2.4.2] - 2026-11-14
 
 The grounding band can say `grounded` again, and the package says only what is true

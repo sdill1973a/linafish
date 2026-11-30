@@ -94,6 +94,7 @@ Details: **[docs/heart.md](https://github.com/sdill1973a/linafish/blob/master/do
 
 ```bash
 linafish eat new-entry.txt -n my-writing        # one file
+linafish eat new-entry.txt --allow-duplicates   # re-eat text the fish already holds (default: skipped)
 linafish watch ~/journal -n my-writing          # a folder: eat what changes
 linafish listen stdin -n my-writing             # pipe text in
 ```

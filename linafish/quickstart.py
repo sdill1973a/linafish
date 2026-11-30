@@ -1911,6 +1911,17 @@ def go(
     _print(f"    linafish http {_fish_args}   Any AI that can fetch a URL")
     _print(f"    linafish serve {_fish_args}  Claude Code (MCP)")
 
+    # One commit per run, after every file go writes (t.qlp included);
+    # one commit per run (never per eat — fish-repo-hygiene). Without it the repo
+    # holds only the init commit, and the first later `eat` commits go's work and its
+    # own together, so `revert` deletes the whole fish. Nothing new -> nothing to commit.
+    # A re-run that adds nothing skips it: the soul file (.qlp) is regenerated on
+    # every run and differs in content, which would otherwise commit as a no-op "go".
+    if new_passages:
+        engine._git_commit(
+            f"go: {name} | {_doc_count} documents, {new_passages} new passages | "
+            f"{len(engine.fish.crystals)}c {len(engine.formations)}f")
+
     # -----------------------------------------------------------------------
     # Step 8: Optional HTTP server
     # -----------------------------------------------------------------------
