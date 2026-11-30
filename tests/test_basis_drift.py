@@ -311,3 +311,19 @@ def test_compact_still_clears_stale(tmp_path):
     assert e.fish.vectors_stale
     r = e.compact()
     assert r.get("revectorized") and e.fish.vectors_stale is None
+
+
+# ---------------------------------------------------------------- 10
+def test_new_topic_without_self_gamma_drift_still_adapts(tmp_path):
+    """Topic lock guard: self-gamma over OLD crystals cannot see a new topic; the novelty signal
+    (tokens of recent docs the basis never saw) must adopt (small fish) or flag stale (large)."""
+    import random
+    rnd = random.Random(1)
+    pool = ("pipe valve wrench flange gasket solder flux drain trap vent faucet washer coupling "
+            "elbow union torch putty fitting pressure leak seal thread copper brass joint").split()
+    e = FishEngine(state_dir=tmp_path, name="t")
+    for t in GARDEN * 3:
+        e.eat(t + f" {rnd.random():.4f}".replace(".", "x") if False else t, source="a")
+    results = [e.eat(" ".join(rnd.choices(pool, k=14)) + ".", source="b") for _ in range(40)]
+    fired = [d for d in _drifts(results) if d.get("adopted") or d.get("stale")]
+    assert fired and fired[0].get("novel", 0) >= 0.15

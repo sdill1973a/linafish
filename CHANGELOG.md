@@ -48,7 +48,7 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
   clears it (not if a crystal failed to revectorize). Old fish load with their stored statistics as
   the basis and are not stale; a new `mi_vectorizer_live.json` holds the learner.
   Knobs (env or `FishEngine` kwarg): `LINAFISH_REVEC_SYNC_MAX` (2000), `LINAFISH_DRIFT_MIN_DOCS` (8),
-  `LINAFISH_DRIFT_MIN_FRAC` (0.05), `LINAFISH_DRIFT_SAMPLE` (16), `LINAFISH_DRIFT_FLOOR` (0.75).
+  `LINAFISH_DRIFT_MIN_FRAC` (0.05), `LINAFISH_DRIFT_SAMPLE` (16), `LINAFISH_DRIFT_FLOOR` (0.75), `LINAFISH_DRIFT_NOVEL` (0.15: fraction of recent-doc tokens the basis never saw; adopts or flags stale on a topic shift that self-gamma cannot see).
   `_re_eat_locked` and the `go` batch path (re-elected and never revectorized) route through the same
   primitive.
 - living_vocab fish now grow at basis adoption, not on every eat — per-eat growth buried old memories (2.4.2 Known); large living fish flag stale until `linafish revectorize` runs.

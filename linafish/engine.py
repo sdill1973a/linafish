@@ -136,6 +136,10 @@ DEFAULT_RECENCY_HALF_LIFE = 500
 # same-topic stable fish, minimum over 100 checks 0.87 (young basis) / 0.97 (mature basis). 0.75 sits
 # in that gap (see CHANGELOG [Unreleased] and the PR body for the closed-vocabulary numbers).
 DRIFT_FLOOR_DEFAULT = 0.75
+# Novelty: the fraction of tokens in the documents eaten since the last check that the basis has
+# never seen. Self-gamma over OLD crystals cannot see a new topic (old texts contain none of its
+# words) - it guards recall; this guards adaptability (no "topic lock"). Calibration: see CHANGELOG.
+DRIFT_NOVEL_DEFAULT = 0.15
 
 
 def _knob(value, env: str, default, cast):
@@ -197,13 +201,15 @@ class FishEngine:
                  drift_min_docs: Optional[int] = None,
                  drift_min_frac: Optional[float] = None,
                  drift_sample: Optional[int] = None,
-                 drift_floor: Optional[float] = None):
+                 drift_floor: Optional[float] = None,
+                 drift_novel: Optional[float] = None):
         self.name = name
         # 2.5 basis/drift knobs (second-eat burial). kwarg > env > default.
         self.revec_sync_max = _knob(revec_sync_max, "LINAFISH_REVEC_SYNC_MAX", 2000, int)
         self.drift_min_docs = _knob(drift_min_docs, "LINAFISH_DRIFT_MIN_DOCS", 8, int)
         self.drift_min_frac = _knob(drift_min_frac, "LINAFISH_DRIFT_MIN_FRAC", 0.05, float)
         self.drift_sample = _knob(drift_sample, "LINAFISH_DRIFT_SAMPLE", 16, int)
+        self.drift_novel = _knob(drift_novel, "LINAFISH_DRIFT_NOVEL", DRIFT_NOVEL_DEFAULT, float)
         self.drift_floor = _knob(drift_floor, "LINAFISH_DRIFT_FLOOR", DRIFT_FLOOR_DEFAULT, float)
         self.state_dir = state_dir or Path.home() / ".linafish"
         self.state_dir.mkdir(parents=True, exist_ok=True)
@@ -927,6 +933,15 @@ class FishEngine:
         f.last_drift_check_docs = live.doc_count      # re-arm: the next check waits for fresh growth
         cand = self._candidate_vocab()
         cs = [c for c in f.crystals if c.source != ORIGIN_SOURCE]
+        # Novelty: tokens of the docs eaten since the last check that the basis never saw.
+        seen = basis.token_counts
+        tot = unseen = 0
+        for c in cs[-max(1, grown):]:
+            for t in basis.tokenize(c.text or ""):
+                tot += 1
+                if t not in seen:
+                    unseen += 1
+        novel = unseen / tot if tot else 0.0
         step = max(1, len(cs) // max(1, self.drift_sample))
         pos = {t: i for i, t in enumerate(f.vocab)}
         gammas = []
@@ -944,12 +959,14 @@ class FishEngine:
             import logging
             logging.getLogger(__name__).warning(
                 "drift check: all %d sampled crystals were skipped (no text or empty vector); "
-                "no drift measured", min(len(cs), self.drift_sample))
-            return None
-        score = sum(gammas) / len(gammas)
-        out = {"checked": True, "drift": round(score, 4), "adopted": False, "stale": False}
-        if score < self.drift_floor:
-            reason = "drift"
+                "no self-gamma measured", min(len(cs), self.drift_sample))
+            if novel < self.drift_novel:
+                return None
+        score = sum(gammas) / len(gammas) if gammas else 1.0
+        out = {"checked": True, "drift": round(score, 4), "novel": round(novel, 4),
+               "adopted": False, "stale": False}
+        if score < self.drift_floor or novel >= self.drift_novel:
+            reason = "drift" if score < self.drift_floor else "novel"
             res = self._adopt_basis(cand, reason, drift=round(score, 4))
             out.update(adopted=res["adopted"], stale=res["stale"], revectorized=res["revectorized"],
                        reason=reason, crystals_revectorized=res["crystals_revectorized"])
