@@ -10,6 +10,29 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ---
 
+## [2.5.1] - 2026-11-30
+
+### Fixed
+
+- **The basis no longer costs a second full copy of the statistics.** 2.5 kept the basis as
+  a complete snapshot of the vectorizer, but every basis read (`vectorize`/`mi_ache_vector`
+  against the fish's vocab, `ache_relevance`, the drift check) touches a pair only when one
+  side is a vocab word. At adoption the basis is now slimmed to those pairs
+  (`MIVectorizer.slim_to`); unigram counts stay whole and the pair mass is pinned first, so
+  vectors are bit-identical. Measured on a real 14.9M-pair fish with a 21,528-word living
+  vocab: 302 probes, 0 mismatched; the basis held 5.45M pairs instead of 14.9M; in memory
+  +1.4 GB instead of +3.3 GB (CPython 3.12, fresh process); file 183 MB instead of 367 MB.
+  A fish with a 200-word vocab keeps far less.
+- The 2.5.0 note said a very large fish "can need on the order of a gigabyte more". Measured,
+  that fish needed 3.3 GB more on 2.5.0.
+- A fish from before 2.5 (one stats file, no `mi_vectorizer_live.json`) slims its basis in
+  memory on load and leaves the file untouched. On its first adoption the learner file is
+  written before the slimmed basis file, so the learner is never rebuilt from a slimmed file;
+  if that file is missing anyway, load warns and `linafish revectorize` rebuilds it.
+- A slimmed basis file records `basis_slim` (the words it keeps) and does not trigger the
+  "pairs dropped at save" warning.
+- `LINAFISH_SLIM_BASIS=0` keeps the full basis.
+
 ## [2.5.0] - 2026-11-29
 
 ### Fixed
