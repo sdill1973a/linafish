@@ -12,6 +12,14 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ## [Unreleased]
 
+### Fixed
+
+- `repersist_tail` returned 0 from every failure branch and no caller read it, so a crystal could sit on disk without its formation and couplings, silently. It now records `_last_repersist_reason`, `eat`/`eat_many`/`eat_path` count it in `engine.degraded["repersist_tail"]`, warn once, and `eat()` returns `"repersisted": False` when it fires.
+- `revectorize_all` reported `revectorized: True` while per-crystal failures were swallowed (`except: pass`). The result now carries `failed` and `first_error`, `degraded["revectorize_failed"]` counts them, and `linafish revectorize` prints a warning and exits 2 (after committing) when any crystal kept its old vector.
+- The eat gate treated a vectorizer exception exactly like a fish with no vocab ("unpredictable", admit). It still fails open, but `eat()` now returns `"gate_error"`, `degraded["gate_error"]` counts it, and it warns once.
+- The sparse taste route turned a probe/gamma exception into gamma 0.0, which read as "nothing resonated". It now reports `grounding.band: "error"` with `grounding.error`, a top-level `probe_error`, and `degraded["taste_probe_error"]`.
+- `health()` always carries a `degraded` dict (all zeros is the healthy reading).
+
 ## [2.4.2] - 2026-11-14
 
 The grounding band can say `grounded` again, and the package says only what is true

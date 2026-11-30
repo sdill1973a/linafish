@@ -1705,6 +1705,7 @@ class UniversalFish:
         self._seen_hashes: set = set()
         # why the last crystallize_text returned None ("duplicate" | None)
         self._last_skip_reason: Optional[str] = None
+        self._last_repersist_reason: Optional[str] = None   # why repersist_tail last returned short (None = it wrote everything)
         if state_dir is None:
             state_dir = os.path.join(os.path.expanduser("~"), ".linafish")
         self.state_dir = state_dir
@@ -2240,19 +2241,24 @@ class UniversalFish:
         parse to exactly those ids, or nothing is touched. Returns the number of lines rewritten. Couplings that
         a new crystal adds to OLDER crystals (beyond the tail) still reach disk only on a full rewrite."""
         import json
+        self._last_repersist_reason = None
         if k <= 0 or k > len(self.crystals):
+            self._last_repersist_reason = "bad_k"
             return 0
         tail = self.crystals[-k:]
         if any(not c.id for c in tail):            # an empty id cannot verify a line (Olorina, 2026-10-18: two "" ids in fish/me)
+            self._last_repersist_reason = "empty_id"
             return 0
         off = getattr(tail[0], "_log_off", None)
         if off is None:
+            self._last_repersist_reason = "no_offset"
             return 0
         # Serialize BEFORE the file is touched: a failure after truncate() deleted the just-eaten crystals
         # from disk (release check 2026-10-20, Q's question; same lesson as _rewrite_crystal_log).
         try:
             out = [json.dumps(c.to_dict(), default=str) + '\n' for c in tail]
         except Exception:
+            self._last_repersist_reason = "serialize"
             return 0
         try:
             with open(self.crystal_log_path, 'r+', encoding='utf-8') as f:
@@ -2263,8 +2269,10 @@ class UniversalFish:
                     try:
                         ids.append(json.loads(line).get("id"))
                     except Exception:
+                        self._last_repersist_reason = "unparseable_line"
                         return 0
                 if ids != [c.id for c in tail]:
+                    self._last_repersist_reason = "id_mismatch"
                     return 0
                 offs, pos = [], off
                 for line in out:
@@ -2277,7 +2285,8 @@ class UniversalFish:
             for c, o in zip(tail, offs):
                 c._log_off = o
             return k
-        except OSError:
+        except OSError as e:
+            self._last_repersist_reason = f"oserror: {e.errno} {e.strerror}"
             return 0
 
     def _rewrite_crystal_log(self) -> int:
