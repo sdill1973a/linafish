@@ -81,7 +81,8 @@ def test_happy_path_unchanged(tmp_path):
     e = _eng(tmp_path)
     for t in TEXTS[:5]:
         r = e.eat(t, source="test")
-        assert set(r) == {"crystals_added", "total_crystals", "formations"}
+        assert set(r) - {"drift"} == {"crystals_added", "total_crystals", "formations"}
+        assert r.get("drift") is None or isinstance(r["drift"], dict)
     assert e.fish._last_repersist_reason is None
     assert e.degraded["repersist_tail"] == 0
     assert json.loads(e.health())["degraded"] == {k: 0 for k in
