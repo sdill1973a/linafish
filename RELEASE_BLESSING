@@ -55,3 +55,11 @@ v2.4.2
 # py3.10/3.11/3.12; real school-fish copies at parity with 2.4.2; privacy gate HARD clean on the sdist.
 # Line typed by Anchor on his instruction, attributed.
 v2.5.0
+
+# 2026-11-29 ~22:2x CST — Captain authorized v2.5.1 in session 01L5FeWKokL29Fu4PU8eDJvZ: "Yes." (to "The one thing
+# that needs you is releasing 2.5.1: the slim copy plus this guard. Yes?"). Before tagging: slim basis proven
+# bit-identical on a real 14.9M-pair fish (302 probes / 0 mismatched; +1.4 GB vs +3.3 GB); tokenizer blob guard;
+# 755 passed / 0 failed; CI green 3.11-3.13; wheel built + smoke-tested in a fresh venv; Q cold-reviewed the diff
+# (5 cases weighed: 3 not failures by the code, 2 real and documented in CHANGELOG).
+# Line typed by Anchor on his instruction, attributed.
+v2.5.1

@@ -31,11 +31,15 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
   if that file is missing anyway, load warns and `linafish revectorize` rebuilds it.
 - A slimmed basis file records `basis_slim` (the words it keeps) and does not trigger the
   "pairs dropped at save" warning.
-- `LINAFISH_SLIM_BASIS=0` keeps the full basis.
 - **The tokenizer skips encoded blobs.** A run of 200+ non-space characters (an image or file
   stored as text: base64, a `data:` URI) is never a word, but split into alpha pieces it fed a
   real fish ~1,000 such passages and 950,000 junk "words". `tokenize` now skips those runs;
   ordinary text, paths and URLs under 200 characters tokenize as before.
+  A stored crystal that holds such a run was vectorized with the old tokenizer, so it matches
+  its own text slightly less exactly until `linafish revectorize` (which also drops the junk
+  words from the statistics; that is the cleanup for a fish that ate blobs).
+- `LINAFISH_SLIM_BASIS=0` stops new slimming; a basis already slimmed stays slim until the next
+  adoption or `linafish revectorize` re-adopts it whole.
 
 ## [2.5.0] - 2026-11-29
 
