@@ -683,15 +683,14 @@ class FusionEngine:
 
         # Phase 2: Freeze vocab with current d and seeds.
         resolved_seeds, resolved_weight = engine._resolve_seed_terms()
-        engine.fish.vocab = engine.fish.vectorizer.get_vocab(
+        # 2.5: learn() feeds the LEARNER; the basis changes only through adopt_basis.
+        engine.fish.adopt_basis(engine.fish.live_vectorizer.get_vocab(
             size=self.vocab_size,
             d=d,
             seed_terms=resolved_seeds,
             seed_weight=resolved_weight,
             protect=protected_vocab(),
-        )
-        engine.fish.frozen = True
-        engine.fish.epoch += 1
+        ))
         vocab_snapshot = self._stability_head(engine.fish.vocab)
 
         _log(f"  Vocab frozen: {engine.fish.vocab[:8]}... "
@@ -725,7 +724,7 @@ class FusionEngine:
 
             # Re-freeze with updated stats.
             resolved_seeds, resolved_weight = engine._resolve_seed_terms()
-            new_vocab = engine.fish.vectorizer.get_vocab(
+            new_vocab = engine.fish.live_vectorizer.get_vocab(
                 size=self.vocab_size,
                 d=d,
                 seed_terms=resolved_seeds,
@@ -742,9 +741,7 @@ class FusionEngine:
 
             # Vocab changed -- update and re-crystallize.
             _log(f"  Epoch {cycle + 1}: vocab shifted. Re-crystallizing...")
-            engine.fish.vocab = new_vocab
-            engine.fish.frozen = True
-            engine.fish.epoch += 1
+            engine.fish.adopt_basis(new_vocab)
             vocab_snapshot = new_top
 
             # Re-crystallize from scratch with new vocab.
@@ -840,17 +837,16 @@ class FusionEngine:
         )
         if d <= 2.0:
             vocab_kwargs['max_doc_pct'] = 0.8
-        engine.fish.vocab = engine.fish.vectorizer.get_vocab(**vocab_kwargs)
+        elected = engine.fish.live_vectorizer.get_vocab(**vocab_kwargs)
 
         # In warm fusion mode, also post-filter stopwords from vocab
         # to prevent them dominating the MI vectors.
         if d <= 2.0:
-            filtered = [t for t in engine.fish.vocab if t not in STOPWORDS]
+            filtered = [t for t in elected if t not in STOPWORDS]
             if len(filtered) >= 20:  # safety: don't empty the vocab
-                engine.fish.vocab = filtered
+                elected = filtered
                 _log(f"  Warm fusion: filtered stopwords, {len(filtered)} terms remain")
-        engine.fish.frozen = True
-        engine.fish.epoch += 1
+        engine.fish.adopt_basis(elected)
         engine.d = d
 
         _log(f"  Vocab frozen: {engine.fish.vocab[:8]}... "
@@ -883,7 +879,7 @@ class FusionEngine:
         epochs = 1
         for cycle in range(1, self.MAX_EPOCHS_PER_LEVEL):
             engine.fish.learn(texts)
-            new_vocab = engine.fish.vectorizer.get_vocab(
+            new_vocab = engine.fish.live_vectorizer.get_vocab(
                 size=self.vocab_size, d=d,
                 seed_terms=resolved_seeds, seed_weight=seed_weight,
                 protect=protected_vocab(),
@@ -893,9 +889,7 @@ class FusionEngine:
                 _log(f"  Vocab stable after {cycle + 1} epochs.")
                 epochs = cycle + 1
                 break
-            engine.fish.vocab = new_vocab
-            engine.fish.frozen = True
-            engine.fish.epoch += 1
+            engine.fish.adopt_basis(new_vocab)
             vocab_snapshot = new_top
 
             # Re-vectorize and re-couple with updated vocab

@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from linafish.crystallizer_v3 import MIVectorizer
 from linafish.engine import FishEngine
 
+
 # Forty steady content words. With only twelve, a top-20 vocabulary has room for ANY term
 # with a pulse and the traditional door admits the burst on its own — which is the case
 # these tests are NOT about. A mature fish has a contested top-20.
@@ -141,7 +142,11 @@ def _engine(tmp, living):
 def test_living_engine_admits_burst_term_per_text():
     with tempfile.TemporaryDirectory() as tmp:
         e = _engine(tmp, living=True)
-        assert e.fish.vectorizer.track_emergence is True
+        # 2.5: axes change through one primitive gated by growth+drift. This test pins what a LIVING
+        # fish does when it adopts, so force adoption on every eat from here (the 400-doc seed ran on defaults).
+        # the engine reads its knobs at construction: rebuild the reader on the same state
+        e.drift_min_docs, e.drift_min_frac, e.drift_floor = 1, 0.0, 1.01
+        assert e.fish.live_vectorizer.track_emergence is True
         before = list(e.fish.vocab)
         assert "zorbification" not in before
         for i in range(12):
@@ -154,10 +159,10 @@ def test_living_engine_admits_burst_term_per_text():
 def test_non_living_engine_never_admits_via_emerging_door():
     with tempfile.TemporaryDirectory() as tmp:
         e = _engine(tmp, living=False)
-        assert e.fish.vectorizer.track_emergence is False
+        assert e.fish.live_vectorizer.track_emergence is False
         for i in range(12):
             e.eat(_burst_doc("zorbification", i))
-        assert e.fish.vectorizer.emerge_df == {}
+        assert e.fish.live_vectorizer.emerge_df == {}
         # the traditional door may or may not take it on a corpus this small; the
         # emerging door must have contributed nothing
         assert len(e.fish.vocab) <= e.vocab_size
@@ -169,8 +174,8 @@ def test_living_flag_from_disk_turns_tracking_on():
         e._save_state()
         e2 = FishEngine(state_dir=Path(tmp), name="emerge", git_autocommit=False)
         assert e2.fish.living_vocab is True
-        assert e2.fish.vectorizer.track_emergence is True
-        assert e2.fish.vectorizer.emerge_df, "emergence record did not survive the reload"
+        assert e2.fish.live_vectorizer.track_emergence is True
+        assert e2.fish.live_vectorizer.emerge_df, "emergence record did not survive the reload"
 
 
 def test_emergence_clock_survives_an_off_period():
@@ -216,10 +221,10 @@ def test_revectorize_keeps_the_emerging_door(tmp_path):
         eng.eat(_steady_doc(i), source="t")
     for i in range(12):
         eng.eat(_burst_doc("zorbification", i), source="t")
-    assert eng.fish.vectorizer.track_emergence
-    before = eng.fish.vectorizer.emerge_recent("zorbification")
+    assert eng.fish.live_vectorizer.track_emergence
+    before = eng.fish.live_vectorizer.emerge_recent("zorbification")
     assert before > 0
     eng.revectorize_all(vocab_size=50)
-    vec = eng.fish.vectorizer
+    vec = eng.fish.live_vectorizer
     assert vec.track_emergence, "revectorize turned the door off"
     assert vec.emerge_recent("zorbification") > 0, "emergence history was wiped by revectorize"

@@ -22,6 +22,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from linafish.engine import FishEngine
 
+
+import pytest as _pytest_fx
+
+
+@_pytest_fx.fixture(autouse=True)
+def _adopt_every_eat(monkeypatch):
+    """2.5: axes change through one primitive, gated by a growth-and-drift check, not on every
+    eat. These tests pin what a LIVING fish does when it does adopt (append-only growth, the
+    new term in the vocab before its own text crystallizes), so they force adoption on every eat."""
+    monkeypatch.setenv("LINAFISH_DRIFT_MIN_DOCS", "1")
+    monkeypatch.setenv("LINAFISH_DRIFT_MIN_FRAC", "0")
+    monkeypatch.setenv("LINAFISH_DRIFT_FLOOR", "1.01")
+
 # Enough shared plain words that the first freeze has a vocabulary to build; each later
 # text introduces a distinct novel token seen in several docs so it clears the df floor.
 _SEED = [

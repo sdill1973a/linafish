@@ -120,6 +120,12 @@ def cmd_eat(args):
     if skipped:
         print(f"  {skipped} passages already held (skipped)")
     print(f"  {result.get('formations', 0)} formations")
+    _drift = result.get("drift") or {}
+    if _drift.get("adopted"):
+        _what = "marked stale" if _drift.get("stale") else f"revectorized {len(engine.fish.crystals)} crystals"
+        print(f"  basis re-elected (drift {_drift.get('drift')}) — {_what}")
+    if engine.fish.vectors_stale:
+        print(f"  run: linafish revectorize -n {engine.name} --state-dir {engine.state_dir}")
 
     # Read the fish.md FishEngine wrote during eat_path
     if engine.fish_file.exists():
@@ -963,6 +969,7 @@ def cmd_revectorize(args):
         print("  Empty fish. Nothing to do.")
         return
     print(f"  Pre-formations: {len(engine.formations)}")
+    _stale_before = bool(engine.fish.vectors_stale)
     print(f"  Re-learning vectorizer, re-freezing vocab, re-vectorizing...")
     result = engine.revectorize_all(
         vocab_size=getattr(args, "vocab_size", None),
@@ -981,6 +988,7 @@ def cmd_revectorize(args):
           f"Emerged: {len(result['emerged'])}")
     print(f"  Vocab (top 15): {result['vocab_sample']}")
     print(f"  Epoch: {result['epoch']}")
+    print(f"  vectors_stale: {_stale_before} -> {bool(engine.fish.vectors_stale)}")
     if result.get("failed"):
         print(f"  WARNING: {result['failed']} of {n} crystals kept their OLD vector "
               f"(first error: {result.get('first_error')})", file=sys.stderr)
@@ -2703,6 +2711,16 @@ def cmd_doctor(args):
                         print(f"           linafish that truncates at 300 chars. `linafish update`.")
             except Exception as e:
                 print(f"  (could not read crystals: {e})")
+
+        # -- Stale vectors (2.5): a large fish that earned a new basis but was not revectorized --
+        try:
+            _st = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
+            _vs = _st.get("vectors_stale") if isinstance(_st, dict) else None
+            if _vs:
+                print(f"  [!] STALE vectors since epoch {_vs.get('since_epoch')}: {_vs.get('reason')}")
+                print(f"      run: linafish revectorize -n {args.name} --state-dir {state_dir}")
+        except Exception as e:
+            print(f"    (could not read stale flag: {e})")
 
         # -- Heart liveness (2.0 invariant 6) --
         # Fail-silent + quiet-is-valid compose into an organ whose permanent

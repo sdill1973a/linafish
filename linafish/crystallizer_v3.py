@@ -1737,9 +1737,19 @@ class UniversalFish:
                 ``autoload=False`` none of that data ever gets loaded in
                 the first place, closing all four leaks at the root.
         """
+        # TWO vectorizers (2.5, the second-eat burial). ``vectorizer`` is the BASIS: the
+        # statistics snapshot every stored vector, every new vector and every query probe
+        # reads, so the same text is the same vector until the basis changes. ``live_vectorizer``
+        # is the LEARNER: learn() feeds it and nothing else. The basis changes through one
+        # primitive only (adopt_basis here / FishEngine._adopt_basis), which snapshots live->basis.
         self.vectorizer = MIVectorizer()
+        self.live_vectorizer = MIVectorizer()
         self.vocab: List[str] = []
         self.frozen = False
+        # None when every stored vector was computed in the current basis; otherwise
+        # {"since_epoch", "reason", "at", "crystals", "drift"} - a large fish that earned a new
+        # basis but has not paid the O(N) revectorize yet. Persisted in {name}_v3_state.json.
+        self.vectors_stale: Optional[dict] = None
         # Durable living-vocabulary mode. Unlike `frozen` (transient —
         # recomputed every load/learn), `living_vocab` persists: once a
         # fish is living, it stays living across reloads.
@@ -1768,6 +1778,7 @@ class UniversalFish:
         self.state_dir = state_dir
         os.makedirs(state_dir, exist_ok=True)
         self.vectorizer_path = os.path.join(state_dir, "mi_vectorizer.json")
+        self.live_vectorizer_path = os.path.join(state_dir, "mi_vectorizer_live.json")
         self.fish_state_path = os.path.join(state_dir, "fish_v3_state.json")
         self.pending_path = os.path.join(state_dir, "fish_v3_pending.jsonl")
         self.crystal_log_path = os.path.join(state_dir, "mind_crystals_v3.jsonl")
@@ -1805,6 +1816,13 @@ class UniversalFish:
         The next ``_save_state`` rewrites clean files.
         """
         self.vectorizer.load(self.vectorizer_path)
+        # The learner. No live file on disk = a fish from before 2.5 (or one never adopted):
+        # its stored stats ARE its basis and are not stale - the learner starts as a copy
+        # (O(file), never a re-feed of the corpus).
+        if os.path.exists(self.live_vectorizer_path):
+            self.live_vectorizer.load(self.live_vectorizer_path)
+        else:
+            self.live_vectorizer.load(self.vectorizer_path)
         if os.path.exists(self.fish_state_path):
             import json, logging
             try:
@@ -1821,6 +1839,8 @@ class UniversalFish:
                 self.frozen = state.get('frozen', False)
                 self.vocab = state.get('vocab', [])
                 self.living_vocab = state.get('living_vocab', False)
+                _vs = state.get('vectors_stale')
+                self.vectors_stale = _vs if isinstance(_vs, dict) else None
                 self.sealed = state.get('sealed', False)
                 self.sealed_at = state.get('sealed_at', None)
                 # Restore the private language. Best-effort by contract: the engine's
@@ -2058,8 +2078,12 @@ class UniversalFish:
         ``_atomic_write_json`` — a crash or kill mid-save cannot
         leave either file in a half-written state. Plate item 10.
         """
-        self.vectorizer.save(self.vectorizer_path)
         os.makedirs(self.state_dir, exist_ok=True)
+        # The learner is saved every time. The basis changes only inside adopt_basis, which
+        # writes it; here it is written only if its file is missing (a brand-new fish).
+        self.live_vectorizer.save(self.live_vectorizer_path)
+        if not os.path.exists(self.vectorizer_path):
+            self.vectorizer.save(self.vectorizer_path)
         _atomic_write_json(
             self.fish_state_path,
             {
@@ -2067,9 +2091,11 @@ class UniversalFish:
                 'frozen': self.frozen,
                 'vocab': self.vocab,
                 'living_vocab': self.living_vocab,
+                'vectors_stale': self.vectors_stale,
                 'sealed': self.sealed,
                 'sealed_at': self.sealed_at,
-                'doc_count': self.vectorizer.doc_count,
+                'doc_count': self.live_vectorizer.doc_count,
+                'basis_doc_count': self.vectorizer.doc_count,
                 'crystal_count': len(self.crystals),
                 'pending_count': len(self.pending),
                 # The private language, so it survives a restart. Before this the
@@ -2085,11 +2111,15 @@ class UniversalFish:
     # --- Phase 1: LEARN ---
 
     def learn(self, texts: List[str]):
-        """Feed texts to build co-occurrence statistics. No vectors yet."""
+        """Feed texts to the LEARNER's co-occurrence statistics. No vectors, no new axes.
+
+        Before 2.5 this fed the one vectorizer and cleared ``frozen``, so every eat re-elected
+        the vocabulary and moved the statistics every stored vector had been read against
+        (the second-eat burial). Now only ``live_vectorizer`` changes; the basis moves through
+        ``adopt_basis`` and nowhere else."""
         for text in texts:
             if text and len(text.strip()) > 10:
-                self.vectorizer.feed(text)
-        self.frozen = False
+                self.live_vectorizer.feed(text)
 
     def learn_from_crystals_file(self, path: str) -> int:
         """Feed existing crystal texts from a JSONL file."""
@@ -2101,7 +2131,7 @@ class UniversalFish:
                     c = json.loads(line)
                     text = c.get('text', '')
                     if text and len(text) > 10:
-                        self.vectorizer.feed(text)
+                        self.live_vectorizer.feed(text)
                         count += 1
                 except Exception:
                     pass
@@ -2111,8 +2141,30 @@ class UniversalFish:
 
     # --- Phase 2: FREEZE + CRYSTALLIZE ---
 
+    def adopt_basis(self, vocab: List[str]):
+        """THE place the basis changes (steps 1-3 of FishEngine._adopt_basis; no engine needed).
+
+        live -> basis through the save format (applies the pair-count cap exactly as a restart
+        would, and leaves the on-disk basis byte-identical to the in-memory one), then install
+        ``vocab``, mark frozen, bump the epoch, refresh the parser's MI context.
+        """
+        self.live_vectorizer.save(self.vectorizer_path)
+        basis = MIVectorizer()
+        basis.load(self.vectorizer_path)
+        if basis.doc_count != self.live_vectorizer.doc_count:
+            # The file did not round-trip (load() is best-effort and returns empty on a bad
+            # read). A silently empty basis would bury everything; fall back to a copy.
+            import copy
+            basis = copy.deepcopy(self.live_vectorizer)
+        self.vectorizer = basis
+        self.vocab = vocab
+        self.frozen = True
+        self.epoch += 1
+        if self.parser is not None:
+            self.parser.update_mi_context(self.vectorizer)
+
     def freeze(self, size: int = 200, d: float = 4.0):
-        """Freeze co-occurrence statistics. Build vocabulary.
+        """Elect a vocabulary from the learner's statistics and adopt it as the basis.
 
         Args:
             size: vocabulary size (default 200)
@@ -2121,15 +2173,11 @@ class UniversalFish:
                2 < d <= 5: blend mode (frequency + distinctiveness)
                d > 5 or None: stranger mode (IDF, distinctive = signal)
         """
-        self.vocab = self.vectorizer.get_vocab(size=size, d=d,
+        vocab = self.live_vectorizer.get_vocab(size=size, d=d,
                                                protect=protected_vocab())
-        self.frozen = True
-        self.epoch += 1
-
-        # Update parser MI context from the learned co-occurrences
-        # This teaches the parser to generalize beyond exemplar words
-        if self.parser is not None:
-            self.parser.update_mi_context(self.vectorizer)
+        # Adoption also teaches the parser MI context from the learned co-occurrences,
+        # which lets it generalize beyond exemplar words.
+        self.adopt_basis(vocab)
 
         print(f"Frozen at epoch {self.epoch}. "
               f"{self.vectorizer.doc_count} docs. size={size} d={d}. "
@@ -2765,7 +2813,7 @@ class UniversalFish:
         # Check if it's time to re-eat
         if self._should_re_eat():
             print(f"Re-eat triggered. Pending: {len(self.pending)} "
-                  f"({len(self.pending) / max(self.vectorizer.doc_count, 1) * 100:.0f}% of corpus)",
+                  f"({len(self.pending) / max(self.live_vectorizer.doc_count, 1) * 100:.0f}% of corpus)",
                   flush=True)
             # Don't re-eat automatically — flag it for the caller to decide.
 
@@ -2778,9 +2826,9 @@ class UniversalFish:
 
     def _should_re_eat(self) -> bool:
         """Check if accumulated pending exceeds threshold."""
-        if self.vectorizer.doc_count == 0:
+        if self.live_vectorizer.doc_count == 0:
             return False
-        return len(self.pending) / self.vectorizer.doc_count > self.re_eat_threshold
+        return len(self.pending) / self.live_vectorizer.doc_count > self.re_eat_threshold
 
     def _flush_pending(self):
         """Write pending to disk."""
@@ -2864,7 +2912,7 @@ class UniversalFish:
         return {
             'epoch': self.epoch,
             'frozen': self.frozen,
-            'docs_learned': self.vectorizer.doc_count,
+            'docs_learned': self.live_vectorizer.doc_count,
             'vocab_size': len(self.vocab),
             'crystals': len(self.crystals),
             'pending': len(self.pending),

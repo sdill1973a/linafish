@@ -276,3 +276,12 @@ def test_cli_eat_prints_revectorize_hint_when_stale(tmp_path):
     assert r1.returncode == 0 and r2.returncode == 0, (r1.stderr, r2.stderr)
     assert "linafish revectorize" not in r1.stdout
     assert "linafish revectorize" in r2.stdout, r2.stdout
+
+
+# ---------------------------------------------------------------- 9
+def test_compact_still_clears_stale(tmp_path):
+    """compact() reuses revectorize_all; it must clear the stale flag the same way."""
+    e = _stale_fish(tmp_path)
+    assert e.fish.vectors_stale
+    r = e.compact()
+    assert r.get("revectorized") and e.fish.vectors_stale is None
