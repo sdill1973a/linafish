@@ -393,7 +393,12 @@ def _acquire_lock(lock_path: str, timeout: float = 5.0) -> None:
     collision (#91): on the first collision, then at most once per
     second, the holder's PID is checked with ``locks.pid_alive``. A
     holder confirmed dead (``False``) has its lock removed and the loop
-    goes back through ``O_EXCL``, so two stealers cannot both win. A live
+    goes back through ``O_EXCL``. Because the judgement can be slow, the
+    file is re-read just before removal and only removed if its bytes are
+    unchanged (a residual window of microseconds between that re-read and
+    the remove remains; it needs a new holder to appear in exactly that gap).
+    ``continue`` skips the sleep, so competing stealers spin briefly until
+    one wins ``O_EXCL``; the loser then sees a live holder and waits. A live
     holder, or an indeterminate answer (empty file mid-write, unparseable
     body, ``ps`` missing), keeps waiting -- stealing on "don't know" would
     delete a live writer's lock. Measured on ``exp/eat-lock-wait``: a live
@@ -433,6 +438,7 @@ def _acquire_lock(lock_path: str, timeout: float = 5.0) -> None:
                 last_check = now
                 from .locks import pid_alive, _parse_lock_contents
                 pid = None
+                raw = None
                 try:
                     with open(lock_path, "r", encoding="utf-8", errors="replace") as lf:
                         raw = lf.read()
@@ -441,14 +447,25 @@ def _acquire_lock(lock_path: str, timeout: float = 5.0) -> None:
                     pass
                 alive = pid_alive(pid) if pid is not None else None
                 if alive is False:
+                    # pid_alive can be slow (spawns ps): re-read and remove
+                    # only if the file is still the one we judged dead, so a
+                    # new holder's lock is never deleted.
                     try:
-                        os.remove(lock_path)
-                    except FileNotFoundError:
-                        pass
-                    logging.getLogger(__name__).warning(
-                        "[linafish] stole stale lock %s held by dead pid %s",
-                        lock_path, pid,
-                    )
+                        with open(lock_path, "r", encoding="utf-8", errors="replace") as lf:
+                            still = lf.read() == raw
+                    except OSError:
+                        still = False
+                    if still:
+                        try:
+                            os.remove(lock_path)
+                            logging.getLogger(__name__).warning(
+                                "[linafish] stole stale lock %s held by dead pid %s",
+                                lock_path, pid,
+                            )
+                        except FileNotFoundError:
+                            pass
+                        except OSError:
+                            pass  # not stolen; keep waiting
                     continue
                 if alive is True:
                     observed = f"holder pid {pid} is alive"

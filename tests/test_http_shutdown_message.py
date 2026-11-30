@@ -12,7 +12,7 @@ class _StubEngine:
     def flush(self):
         pass
 
-    def flush_commit(self, msg):
+    def flush_commit(self, *a, **k):
         pass
 
 
@@ -30,6 +30,10 @@ def test_shutdown_body_does_not_promise_a_restart(monkeypatch):
             body = r.read().decode("utf-8")
         assert done.wait(5)
     finally:
+        # the shutdown thread has called the stubbed os._exit by now
+        for t in threading.enumerate():
+            if t is not threading.current_thread() and isinstance(t, threading.Timer):
+                t.join(5)
         server.shutdown()
         server.server_close()
     assert "nssm will restart" not in body

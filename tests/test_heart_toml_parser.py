@@ -1,4 +1,8 @@
-"""tomli must be declared for py3.10, and the heart must parse on that path."""
+"""tomli must be declared for py3.10, and the heart must parse on that path.
+
+Note: test 2 is a real test of the fallback only on 3.10 or where tomli is
+installed; on 3.11+ without tomli it is skipped.
+"""
 import importlib
 import re
 import sys
@@ -29,16 +33,10 @@ def _toml_loader():
         return pytest.importorskip("tomli")
 
 
-def _restore():
-    sys.modules.pop("tomllib", None)
-    sys.modules.pop("tomli", None)
-    importlib.reload(heart_mod)
-
-
 def test_tomli_declared_for_py310_in_pyproject():
     data = _toml_loader().loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     deps = data["project"]["dependencies"]
-    hits = [d for d in deps if re.match(r"^tomli", d)]
+    hits = [d for d in deps if re.match(r"^tomli\b(?!-)", d)]
     assert hits, deps
     assert re.search(r'python_version\s*<\s*["\']3\.11["\']', hits[0])
 
