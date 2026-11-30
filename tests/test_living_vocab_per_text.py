@@ -22,6 +22,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from linafish.engine import FishEngine
 
+
+import pytest as _pytest_fx
+
+
+@_pytest_fx.fixture(autouse=True)
+def _adopt_every_eat(monkeypatch):
+    """2.5: axes change through one primitive, gated by a growth-and-drift check, not on every
+    eat. These tests pin what a LIVING fish does when it does adopt (append-only growth, the
+    new term in the vocab before its own text crystallizes), so they force adoption on every eat."""
+    monkeypatch.setenv("LINAFISH_DRIFT_MIN_DOCS", "1")
+    monkeypatch.setenv("LINAFISH_DRIFT_MIN_FRAC", "0")
+    monkeypatch.setenv("LINAFISH_DRIFT_FLOOR", "1.01")
+
 # Enough shared plain words that the first freeze has a vocabulary to build; each later
 # text introduces a distinct novel token seen in several docs so it clears the df floor.
 _SEED = [
@@ -141,3 +154,27 @@ def test_batch_path_grows_too():
         batch(_novel_texts("marrowlight"))
         assert "marrowlight" in e.fish.vocab
         assert e.fish.vocab[:len(before)] == before
+
+
+def test_adoption_on_a_living_engine_is_append_only():
+    """(b) existing terms keep their POSITIONS through an engine adoption."""
+    with tempfile.TemporaryDirectory() as tmp:
+        e = _seed_and_reload(tmp, living=True)
+        old = list(e.fish.vocab)
+        for t in _novel_texts("zorbification"):
+            e.eat(t)
+        e._adopt_basis(e._candidate_vocab(), "test")
+        assert e.fish.vocab[:len(old)] == old
+        assert "zorbification" in e.fish.vocab
+
+
+def test_sealed_fish_never_adopts():
+    """(d) sealed: epoch and vocab unchanged, no adopted drift in any result."""
+    with tempfile.TemporaryDirectory() as tmp:
+        e = _seed_and_reload(tmp, living=True)
+        e.seal()
+        epoch, vocab = e.fish.epoch, list(e.fish.vocab)
+        for t in _novel_texts("zorbification"):
+            r = e.eat(t)
+            assert not (r.get("drift") or {}).get("adopted")
+        assert e.fish.epoch == epoch and e.fish.vocab == vocab

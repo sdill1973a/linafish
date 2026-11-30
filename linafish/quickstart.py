@@ -1646,17 +1646,13 @@ def go(
             _print("  Phase 1: Learning vocabulary...")
             sys.stdout = _Quiet(_real_stdout)
 
-            engine.fish.frozen = False
             engine.fish.learn(texts)
-            seed_terms, seed_weight = engine._resolve_seed_terms()
-            engine.fish.vocab = engine.fish.vectorizer.get_vocab(
-                size=engine.vocab_size, d=engine.d,
-                seed_terms=seed_terms,
-                seed_weight=seed_weight,
-                protect=protected_vocab(),
-            )
-            engine.fish.frozen = True
-            engine.fish.epoch += 1
+            # 2.5: no basis yet -> elect one BEFORE crystallizing, so the batch has axes. A basis
+            # already held (a re-run on a grown fish) is kept: the batch is crystallized in it and
+            # ONE drift check runs after, in the engine. Before 2.5 this re-elected from scratch
+            # and buried everything already held.
+            if not engine._has_basis():
+                engine._adopt_basis(engine._candidate_vocab(), "first")
 
             # Phase 2: Crystallize all texts
             sys.stdout = _real_stdout
@@ -1675,6 +1671,9 @@ def go(
                     sys.stdout = _real_stdout
                     _print_progress(pct, i + 1, total)
                     sys.stdout = _Quiet(_real_stdout)
+
+            if engine._has_basis() and all_crystals:
+                engine._check_drift()      # once, at batch end (the engine owns the metric)
 
             # Phase 3: Couple once
             sys.stdout = _real_stdout

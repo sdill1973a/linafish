@@ -732,7 +732,7 @@ def snapshot_from_engine(engine) -> dict:
     from collections import Counter as _Counter
 
     # Token frequencies from the vectorizer
-    token_freq = engine.fish.vectorizer.token_counts
+    token_freq = engine.fish.live_vectorizer.token_counts
     top200 = dict(token_freq.most_common(200))
 
     # Grammar presence
@@ -773,7 +773,7 @@ def snapshot_from_engine(engine) -> dict:
         "warmth_score": warmth_score,
         "dimension_mass": dimension_mass,
         "token_frequencies_top200": top200,
-        "doc_count": engine.fish.vectorizer.doc_count,
+        "doc_count": engine.fish.live_vectorizer.doc_count,
         "total_tokens": total_tokens,
         "formation_names": formation_names,
         "crystal_count": len(engine.fish.crystals),

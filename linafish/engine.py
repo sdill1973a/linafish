@@ -130,6 +130,31 @@ DEFAULT_RECENCY_HALF_LIFE = 500
 # `source` and `formation` markers used to identify the one origin crystal
 # a fish may carry, and to keep it out of ordinary formation clustering
 # (it isn't content — it's a label on the spore casing).
+# The drift floor: adopt a new basis when the sampled self-gamma of stored vectors against
+# fresh ones falls below this. Set from measurement, not by fiat (see CHANGELOG [Unreleased]).
+# Calibration (2.5, synthetic generic text): topic shift, post-batch-B sampled self-gamma 0.43-0.63;
+# same-topic stable fish, minimum over 100 checks 0.87 (young basis) / 0.97 (mature basis). 0.75 sits
+# in that gap (see CHANGELOG [Unreleased] and the PR body for the closed-vocabulary numbers).
+DRIFT_FLOOR_DEFAULT = 0.75
+# Novelty: the fraction of tokens in the documents eaten since the last check that the basis has
+# never seen. Self-gamma over OLD crystals cannot see a new topic (old texts contain none of its
+# words) - it guards recall; this guards adaptability (no "topic lock"). Calibration: see CHANGELOG.
+DRIFT_NOVEL_DEFAULT = 0.15
+
+
+def _knob(value, env: str, default, cast):
+    """kwarg > environment > default; a malformed environment value falls back to the default."""
+    if value is not None:
+        return cast(value)
+    raw = os.environ.get(env)
+    if raw not in (None, ""):
+        try:
+            return cast(raw)
+        except (TypeError, ValueError):
+            pass
+    return default
+
+
 ORIGIN_SOURCE = "__crystal_zero__"
 ORIGIN_FORMATION = "__origin__"
 
@@ -171,8 +196,21 @@ class FishEngine:
                  living_vocab: bool = False,
                  origin: Optional[Dict[str, str]] = None,
                  no_heat: bool = False,
-                 max_crystals: Optional[int] = None):
+                 max_crystals: Optional[int] = None,
+                 revec_sync_max: Optional[int] = None,
+                 drift_min_docs: Optional[int] = None,
+                 drift_min_frac: Optional[float] = None,
+                 drift_sample: Optional[int] = None,
+                 drift_floor: Optional[float] = None,
+                 drift_novel: Optional[float] = None):
         self.name = name
+        # 2.5 basis/drift knobs (second-eat burial). kwarg > env > default.
+        self.revec_sync_max = _knob(revec_sync_max, "LINAFISH_REVEC_SYNC_MAX", 2000, int)
+        self.drift_min_docs = _knob(drift_min_docs, "LINAFISH_DRIFT_MIN_DOCS", 8, int)
+        self.drift_min_frac = _knob(drift_min_frac, "LINAFISH_DRIFT_MIN_FRAC", 0.05, float)
+        self.drift_sample = _knob(drift_sample, "LINAFISH_DRIFT_SAMPLE", 16, int)
+        self.drift_novel = _knob(drift_novel, "LINAFISH_DRIFT_NOVEL", DRIFT_NOVEL_DEFAULT, float)
+        self.drift_floor = _knob(drift_floor, "LINAFISH_DRIFT_FLOOR", DRIFT_FLOOR_DEFAULT, float)
         self.state_dir = state_dir or Path.home() / ".linafish"
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.fish_file = self.state_dir / f"{name}.fish.md"
@@ -317,6 +355,7 @@ class FishEngine:
         self.fish = UniversalFish(state_dir=str(self.state_dir), autoload=False)
         self.fish.state_dir = str(self.state_dir)
         self.fish.vectorizer_path = str(self.state_dir / "mi_vectorizer.json")
+        self.fish.live_vectorizer_path = str(self.state_dir / "mi_vectorizer_live.json")
         self.fish.fish_state_path = str(self.state_dir / f"{name}_v3_state.json")
         self.fish.pending_path = str(self.state_dir / f"{name}_pending.jsonl")
         self.fish.crystal_log_path = str(self.state_dir / f"{name}_crystals.jsonl")
@@ -334,7 +373,7 @@ class FishEngine:
         if living_vocab:
             self.fish.living_vocab = True
         if getattr(self.fish, "living_vocab", False):
-            self.fish.vectorizer.track_emergence = True
+            self.fish.live_vectorizer.track_emergence = True
 
         self.formations: List[Formation] = []
         self.docs_ingested = 0
@@ -724,7 +763,7 @@ class FishEngine:
                 coupling_gammas.append(g)
 
         # Token frequencies for vocab drift tracking
-        token_freq = self.fish.vectorizer.token_counts
+        token_freq = self.fish.live_vectorizer.token_counts
         top200 = dict(token_freq.most_common(200)) if token_freq else {}
 
         return {
@@ -736,7 +775,7 @@ class FishEngine:
             "vocab": list(self.fish.vocab),
             "vocab_size": len(self.fish.vocab),
             "d": self.d,
-            "doc_count": self.fish.vectorizer.doc_count,
+            "doc_count": self.fish.live_vectorizer.doc_count,
             "mean_coupling": sum(coupling_gammas) / len(coupling_gammas) if coupling_gammas else 0.0,
             "max_coupling": max(coupling_gammas) if coupling_gammas else 0.0,
             "seed_weights": dict(self._seed_weights),
@@ -773,20 +812,22 @@ class FishEngine:
     # tune which seeds matter. When get_vocab gains per-term weight
     # support, this adapter becomes a passthrough.
 
-    def _rebuild_vocab(self):
-        """Rebuild self.fish.vocab from current vectorizer stats.
+    def _candidate_vocab(self) -> List[str]:
+        """The vocabulary the LEARNER would elect now. Returned, never assigned.
 
-        In living_vocab mode the vocab is EXTENDED (existing terms keep
-        their positions, new terms append) so crystal vectors never
-        desync. Otherwise it is re-selected from scratch (legacy).
+        In living_vocab mode the vocab is EXTENDED from the current basis vocab (existing
+        terms keep their positions, new terms append) so the append-only promise survives
+        adoption. Otherwise it is re-selected from scratch. Either way the statistics read
+        are the learner's (``live_vectorizer``); the basis changes only in ``_adopt_basis``.
         """
+        live = self.fish.live_vectorizer
         seed_terms, seed_weight = self._resolve_seed_terms()
         if self.fish.living_vocab:
             # Two doors (linafish#71, §TRADITIONAL.VS.EMERGING 2026-09-06): the
             # traditional top-`size` by lifetime standing, and the emerging door for
             # terms rising in the recent window. Append-only either way.
-            self.fish.vectorizer.track_emergence = True
-            self.fish.vocab = self.fish.vectorizer.extend_vocab(
+            live.track_emergence = True
+            return live.extend_vocab(
                 self.fish.vocab, size=self.vocab_size, d=self.d,
                 seed_terms=seed_terms, seed_weight=seed_weight,
                 emerging=True,
@@ -795,12 +836,141 @@ class FishEngine:
                 emerge_limit=self.emerge_limit,
                 protect=protected_vocab(),
             )
-        else:
-            self.fish.vocab = self.fish.vectorizer.get_vocab(
-                size=self.vocab_size, d=self.d,
-                seed_terms=seed_terms, seed_weight=seed_weight,
-                protect=protected_vocab(),
-            )
+        return live.get_vocab(
+            size=self.vocab_size, d=self.d,
+            seed_terms=seed_terms, seed_weight=seed_weight,
+            protect=protected_vocab(),
+        )
+
+    def _has_basis(self) -> bool:
+        return bool(self.fish.frozen and self.fish.vocab)
+
+    def _adopt_basis(self, candidate_vocab: List[str], reason: str,
+                     drift: Optional[float] = None, revectorize: Optional[bool] = None) -> dict:
+        """THE one primitive that changes the basis = (vocab, a snapshot of the statistics).
+
+        Between adoptions every vector - stored, new, and query probe - is computed from the
+        identical object, so exact self-recall is 1.0 by construction. Small fish (fewer than
+        ``revec_sync_max`` crystals) are revectorized in the new basis on the spot; a large fish
+        keeps its OLD basis and is marked ``vectors_stale`` instead (the O(N) cost is the
+        user's to pay with ``linafish revectorize``, which does the adoption). ``revectorize`` forces either way (the
+        full-rebuild verb passes False: it revectorizes itself).
+        """
+        f = self.fish
+        n = len(f.crystals)
+        if (revectorize is None and n >= self.revec_sync_max and reason != "first"
+                and self._has_basis()):
+            # A large fish keeps its OLD basis (vocab AND statistics) so nothing is buried: every
+            # stored vector, new vector and probe still reads one object. It is flagged stale -
+            # an adaptability lag, told to the user - and `linafish revectorize` does the adoption.
+            f.vectors_stale = self._stale_record(reason, drift)
+            f.last_drift_check_docs = f.live_vectorizer.doc_count
+            f._save_state()
+            return {"adopted": False, "epoch": f.epoch, "revectorized": False, "stale": True,
+                    "drift": drift, "reason": reason, "failed": 0, "crystals_revectorized": 0}
+        f.adopt_basis(candidate_vocab)
+        f.last_drift_check_docs = f.live_vectorizer.doc_count
+        do_revec = (n < self.revec_sync_max) if revectorize is None else bool(revectorize)
+        revectorized = False
+        failed = 0
+        done = 0
+        if n == 0:
+            f.vectors_stale = None
+        elif do_revec:
+            res = self._revectorize_in_basis()
+            failed = res["failed"]
+            done = res["revectored"]
+            revectorized = True
+            f.vectors_stale = None if not failed else self._stale_record(
+                f"{reason}: {failed} crystal(s) failed to revectorize", drift)
+        elif revectorize is None:
+            f.vectors_stale = self._stale_record(reason, drift)
+        f._save_state()
+        return {"adopted": True, "epoch": f.epoch, "revectorized": revectorized,
+                "stale": bool(f.vectors_stale), "drift": drift, "reason": reason, "failed": failed,
+                "crystals_revectorized": done}
+
+    def _stale_record(self, reason: str, drift: Optional[float]) -> dict:
+        from datetime import datetime, timezone
+        return {"since_epoch": self.fish.epoch, "reason": reason,
+                "at": datetime.now(timezone.utc).isoformat(),
+                "crystals": len(self.fish.crystals), "drift": drift}
+
+    def _ensure_basis(self) -> Optional[dict]:
+        """Call after learn(): first election if the fish has no axes yet, else the gated drift check."""
+        if not self._has_basis():
+            return self._adopt_basis(self._candidate_vocab(), "first")
+        return self._check_drift()
+
+    def _check_drift(self) -> Optional[dict]:
+        """Sampled self-gamma, gated by growth since the LAST CHECK. None when gated.
+
+        Does the same text still land in the same place? Take K stored crystals, recompute each
+        against the LEARNER's statistics and the vocabulary it would elect now, align the stored
+        vector to that vocabulary by TOKEN, and take the mean gamma. This is the bug's own
+        measurement, so it sees positional and statistical drift alike (a vocab-overlap metric
+        is blind to the latter: ``linafish live`` kept positions and still scored 0/30).
+
+        Gate: ``live.doc_count - fish.last_drift_check_docs`` (re-armed after every check, and by
+        every adoption) must reach max(ramp, DRIFT_MIN_FRAC * basis docs); the ramp is
+        min(DRIFT_MIN_DOCS, basis docs) so a young fish is checked at 2, 4, then every 8 docs.
+
+        Below the floor: a small fish adopts (and revectorizes); a large one (>= revec_sync_max
+        crystals) keeps its old basis and is flagged stale. A living fish grows its vocabulary AT
+        adoption (append-only; per-eat growth buried old memories) - the floor stays the only trigger.
+        """
+        import math
+        f = self.fish
+        if f.vectors_stale:
+            return None          # the answer is already known and already told
+        live, basis = f.live_vectorizer, f.vectorizer
+        last = f.last_drift_check_docs if f.last_drift_check_docs is not None else basis.doc_count
+        grown = live.doc_count - last
+        gate_docs = min(self.drift_min_docs, max(1, basis.doc_count))
+        frac_docs = math.ceil(self.drift_min_frac * basis.doc_count)
+        if grown < max(gate_docs, frac_docs):
+            return None
+        f.last_drift_check_docs = live.doc_count      # re-arm: the next check waits for fresh growth
+        cand = self._candidate_vocab()
+        cs = [c for c in f.crystals if c.source != ORIGIN_SOURCE]
+        # Novelty: tokens of the docs eaten since the last check that the basis never saw.
+        seen = basis.token_counts
+        tot = unseen = 0
+        for c in cs[-max(1, grown):]:
+            for t in basis.tokenize(c.text or ""):
+                tot += 1
+                if t not in seen:
+                    unseen += 1
+        novel = unseen / tot if tot else 0.0
+        step = max(1, len(cs) // max(1, self.drift_sample))
+        pos = {t: i for i, t in enumerate(f.vocab)}
+        gammas = []
+        for c in cs[0:len(cs):step][:self.drift_sample]:
+            if not c.text or c.mi_vector is None or len(c.mi_vector) == 0:
+                continue
+            try:
+                fresh = live.mi_ache_vector(c.text, cand)
+                old = c.mi_vector
+                aligned = [float(old[pos[t]]) if (t in pos and pos[t] < len(old)) else 0.0 for t in cand]
+                gammas.append(float(gamma(aligned, fresh)))
+            except Exception:
+                continue
+        if not gammas:
+            import logging
+            logging.getLogger(__name__).warning(
+                "drift check: all %d sampled crystals were skipped (no text or empty vector); "
+                "no self-gamma measured", min(len(cs), self.drift_sample))
+            if novel < self.drift_novel:
+                return None
+        score = sum(gammas) / len(gammas) if gammas else 1.0
+        out = {"checked": True, "drift": round(score, 4), "novel": round(novel, 4),
+               "adopted": False, "stale": False}
+        if score < self.drift_floor or novel >= self.drift_novel:
+            reason = "drift" if score < self.drift_floor else "novel"
+            res = self._adopt_basis(cand, reason, drift=round(score, 4))
+            out.update(adopted=res["adopted"], stale=res["stale"], revectorized=res["revectorized"],
+                       reason=reason, crystals_revectorized=res["crystals_revectorized"])
+        return out
 
     # §TRADITIONAL.VS.EMERGING — the emerging door's three numbers. A term must have
     # been seen in >= emerge_min_recent recent docs (one-offs and hex debris never
@@ -813,7 +983,7 @@ class FishEngine:
     def enable_living_vocab(self):
         """Turn this fish's vocabulary living — append-only growth, durably."""
         self.fish.living_vocab = True
-        self.fish.vectorizer.track_emergence = True
+        self.fish.live_vectorizer.track_emergence = True
         self._save_state()
 
     def seal(self):
@@ -2274,11 +2444,9 @@ class FishEngine:
             # Phase 1: Learn co-occurrence stats
             self.fish.learn([text])
 
-            # Phase 2: Freeze and crystallize (assessment-informed seeds)
-            if not self.fish.frozen:
-                self._rebuild_vocab()
-                self.fish.frozen = True
-                self.fish.epoch += 1
+            # Phase 2: first election, else the gated drift check (2.5: positions and the
+            # statistics every vector reads change ONLY through _adopt_basis).
+            drift = self._ensure_basis()
 
             prev_count = len(self.fish.crystals)
             crystal = self.fish.crystallize_text(text, source=source,
@@ -2336,6 +2504,8 @@ class FishEngine:
                 result["repersisted"] = False
             if gate_error is not None:
                 result["gate_error"] = gate_error
+            if drift is not None:
+                result["drift"] = drift
             return result
 
     # -------------------------------------------------------------------
@@ -2435,11 +2605,11 @@ class FishEngine:
         # Phase 1: Learn co-occurrence once across the full batch
         self.fish.learn(valid)
 
-        # Phase 2: Freeze and rebuild vocab once
-        if not self.fish.frozen:
-            self._rebuild_vocab()
-            self.fish.frozen = True
-            self.fish.epoch += 1
+        # Phase 2: first election once (a fish with no axes yet); an existing basis is kept for the
+        # whole batch and the drift check runs ONCE after the loop.
+        drift = None
+        if not self._has_basis():
+            drift = self._adopt_basis(self._candidate_vocab(), "first")
 
         # Phase 3: Crystallize each text. No rebuild_formations or
         # _save_state per text — we hold off until either a save_every
@@ -2475,6 +2645,8 @@ class FishEngine:
             # Persist whatever partial work we have regardless of exception
             self.rebuild_formations()
             self._check_repersist(self.fish.repersist_tail(crystals_added), crystals_added)
+            if batch_succeeded and drift is None:
+                drift = self._check_drift()     # once per batch, never per text
             self._save_state(commit=False)
 
         # Optional single-shot commit — only on success, never on exception.
@@ -2485,13 +2657,16 @@ class FishEngine:
                 f"eat_many: {source} | +{crystals_added}c over {len(valid)} docs | {total}c {fcount}f"
             )
 
-        return {
+        out = {
             "crystals_added": crystals_added,
             "total_crystals": len(self.fish.crystals),
             "formations": len(self.formations),
             "batch_size": len(valid),
             "skipped_duplicates": skipped_duplicates,
         }
+        if drift is not None:
+            out["drift"] = drift
+        return out
 
     # -------------------------------------------------------------------
     # EAT_PATH — batch directory
@@ -2545,9 +2720,11 @@ class FishEngine:
         # seed_terms/seed_weight kept defined here for the seed_label log
         # below; _rebuild_vocab re-resolves them internally for the rebuild.
         seed_terms, seed_weight = self._resolve_seed_terms()
-        self._rebuild_vocab()
-        self.fish.frozen = True
-        self.fish.epoch += 1
+        # No basis yet: elect one BEFORE crystallizing so the batch has axes. A basis already
+        # held is kept: the batch is crystallized in it and the drift check runs once at the end.
+        drift = None
+        if not self._has_basis():
+            drift = self._adopt_basis(self._candidate_vocab(), "first")
 
         seed_label = ""
         if seed_terms:
@@ -2576,6 +2753,8 @@ class FishEngine:
             self.docs_ingested += 1
             self.rebuild_formations()
             self._check_repersist(self.fish.repersist_tail(len(new_crystals)), len(new_crystals))
+            if drift is None:
+                drift = self._check_drift()      # ONCE, at batch end
 
             # Capture initial R(n) after first batch
             r_n = self._compute_r_n()
@@ -2594,12 +2773,15 @@ class FishEngine:
         if not new_crystals:
             self._last_new_crystals = 0  # no stale count from a previous call
 
-        return {
+        out = {
             "crystals_added": len(new_crystals),
             "total_crystals": len(self.fish.crystals),
             "formations": len(self.formations),
             "skipped_duplicates": skipped_duplicates,
         }
+        if drift is not None:
+            out["drift"] = drift
+        return out
 
     # -------------------------------------------------------------------
     # RE-EAT — the formative assessment cycle
@@ -2801,7 +2983,7 @@ class FishEngine:
         if not pending_texts:
             return {"re_eat": False, "reason": "nothing_pending"}
 
-        pending_pct = len(pending_texts) / max(self.fish.vectorizer.doc_count, 1) * 100
+        pending_pct = len(pending_texts) / max(self.fish.live_vectorizer.doc_count, 1) * 100
         import logging as _log
         _log.getLogger(__name__).debug(
             f"  Re-eating {len(pending_texts)} pending texts "
@@ -2822,15 +3004,7 @@ class FishEngine:
         # Phase 2: Re-freeze with assessment-adjusted seeds
         # The formative assessment just updated _seed_weights.
         # Those adjustments flow into the re-freeze here.
-        seed_terms, seed_weight = self._resolve_seed_terms()
-        self.fish.vocab = self.fish.vectorizer.get_vocab(
-            size=self.vocab_size, d=self.d,
-            seed_terms=seed_terms,
-            seed_weight=seed_weight,
-            protect=protected_vocab(),
-        )
-        self.fish.frozen = True
-        self.fish.epoch += 1
+        self._adopt_basis(self._candidate_vocab(), "re_eat")
 
         # Clear pending
         if _os.path.exists(pending_path):
@@ -2935,30 +3109,106 @@ class FishEngine:
 
         return result
 
+    def _revectorize_in_basis(self, progress=None) -> dict:
+        """Phases 3-5 of a full rebuild, against the CURRENT basis (``fish.vectorizer`` /
+        ``fish.vocab``), WITHOUT re-feeding: the learner already holds the statistics, and
+        adoption has just snapshotted them into the basis.
+
+        3. re-vectorize every crystal; 4. rebuild formations; 5. persist (crystal-log rewrite).
+        Returns ``{"revectored", "failed", "first_error", "rewritten", "pre_formations",
+        "post_formations"}``. A crystal whose vector cannot be recomputed KEEPS its old one and
+        is counted in ``failed`` - the caller must not clear ``vectors_stale`` over a failure.
+        """
+        crystals = self.fish.crystals
+        basis = self.fish.vectorizer
+        vocab = self.fish.vocab
+        n_total = len(crystals)
+        log_every = max(1, n_total // 20)
+        prog = progress or (lambda msg, count=None, total=None: None)
+        pre_formations = {f.name for f in self.formations}
+
+        prog(f"Phase 3: re-vectorizing {n_total} crystals against the basis")
+        revectored = 0
+        failed = 0
+        first_error = None
+        first_error_type = None
+        for c in crystals:
+            if not c.text:
+                continue
+            try:
+                c.mi_vector = basis.mi_ache_vector(c.text, vocab)
+                c.ache = basis.ache_relevance(c.text)
+                c.resonance = c.mi_vector
+                c.couplings = []  # force recompute in rebuild_formations
+                revectored += 1
+                if revectored % log_every == 0:
+                    prog("Phase 3: re-vectorizing", revectored, n_total)
+            except Exception as exc:
+                # Keep the stale vector for this crystal, but COUNT it: a revectorize that
+                # fails quietly must not be able to report itself clean.
+                failed += 1
+                if first_error is None:
+                    first_error = repr(exc)
+                    first_error_type = type(exc).__name__
+        prog(f"Phase 3 done: {revectored} crystals re-vectorized" + (f", {failed} FAILED" if failed else ""))
+        if failed:
+            self.degraded["revectorize_failed"] += failed
+            self._warn_once(("revectorize_failed", first_error_type),
+                            f"[linafish] revectorize: {failed} of {n_total} crystals kept their OLD vector "
+                            f"in {self.state_dir} (first error: {first_error})")
+
+        prog(f"Phase 4: rebuilding formations (full recouple over {n_total} crystals)")
+        self.rebuild_formations()
+        post_formations = {f.name for f in self.formations}
+        prog(f"Phase 4 done: {len(post_formations)} formations")
+
+        # Phase 5: Persist — do not autocommit regardless of engine flag;
+        # revectorize is a bulk rewrite and the caller decides when to commit.
+        prog("Phase 5: persisting state")
+        # #57: the recomputed vectors live on the crystals, and the crystal
+        # log is append-only — without this rewrite the whole run has zero
+        # durable effect (restart restores stale vectors). Atomic, backed
+        # up, count-verified; raises on mismatch rather than half-writing.
+        rewritten = self.fish._rewrite_crystal_log()
+        prog(f"Phase 5: crystal log rewritten ({rewritten} crystals)")
+        # The fish-level state (vectorizers, vocab, stale flag) is saved here; the engine-level
+        # fish.md write is the CALLER's to make - an adoption inside eat() must not defeat the
+        # save_state_every_n_eats gate (the daemon latency fix), revectorize_all saves it itself.
+        self.fish._save_state()
+        return {"revectored": revectored, "failed": failed, "first_error": first_error,
+                "rewritten": rewritten, "pre_formations": pre_formations,
+                "post_formations": post_formations}
+
     def revectorize_all(self, vocab_size: Optional[int] = None,
                         d: Optional[float] = None,
                         recency_half_life: Optional[int] = None) -> dict:
-        """Rebuild vocab from full crystal corpus, re-vectorize every crystal.
+        """Manual full rebuild: re-learn the whole corpus, elect a vocabulary, re-vectorize every crystal.
 
-        The fix for §THE.DIGEST.GAP. The engine freezes vocab after the first
-        batch (by design — stable vocab gives formations stable identity).
-        Every crystal added after that freeze gets its MI vector computed
-        against the *original* vocab, not the current corpus. Those new
-        crystals land on disk but can't participate in the current vector
-        space — invisible to formation clustering, /taste, and /pfc.
+        How the engine holds its axes (2.5): ``fish.vectorizer`` is the BASIS - the (vocab,
+        statistics snapshot) every stored vector, new vector and query probe is computed from -
+        and ``fish.live_vectorizer`` is the learner. The basis changes through one primitive
+        (``_adopt_basis``): on the first eat, when a sampled self-gamma drift check says the
+        fish has moved topic, on re-eat, and here. Before 2.5 positions were re-elected on every
+        eat AND the statistics the vectors read moved with every feed, so a stored vector was
+        "this text against the statistics of the minute it was eaten" and a probe was "this text
+        against today's" - the second-eat burial (CHANGELOG 2.4.2 "Known"). This verb is the
+        manual full rebuild: it discards the learner's history and re-derives it from the
+        crystal texts, so it also repairs a basis whose pair-count table was truncated.
 
         This method:
-          1. Creates a fresh MIVectorizer
+          1. Creates a fresh MIVectorizer (the new learner)
           2. Re-feeds every crystal's text (full corpus relearning)
-          3. Re-freezes vocab from the refreshed co-occurrence stats
-          4. Re-computes each crystal's mi_vector + ache against new vocab
+          3. Elects a vocabulary from the refreshed co-occurrence stats and adopts it as the basis
+          4. Re-computes each crystal's mi_vector + ache against the basis
           5. Clears couplings (so rebuild recomputes against new vectors)
           6. Rebuilds formations against the refreshed vector space
           7. Saves state (no autocommit regardless of engine setting)
 
+        Clears ``vectors_stale`` - unless a crystal failed to revectorize, in which case the
+        fish stays stale and the result carries ``failed``.
+
         Use when:
-          - New crystals accumulated after initial freeze (common case —
-            every incremental eat() past the first batch lands here)
+          - ``taste`` / ``health`` says the vectors are stale
           - Fish appears collapsed into one or few formations but the
             corpus should have more structure
           - Vocab parameters need tuning and you want to see the effect
@@ -2974,7 +3224,7 @@ class FishEngine:
 
         Returns:
             dict with pre/post formation counts, survived/dissolved/emerged
-            formation names, crystals_processed, new vocab_size, epoch.
+            formation names, crystals_processed, ``failed``, new vocab_size, epoch.
         """
         crystals = self.fish.crystals
         if not crystals:
@@ -3018,9 +3268,10 @@ class FishEngine:
         # A living fish keeps its emerging door through a revectorize: the re-feed
         # below then rebuilds emerge_df from the crystal sequence instead of
         # silently wiping it (review P1, 2026-09-07).
-        new_vec.track_emergence = bool(getattr(self.fish.vectorizer, "track_emergence", False)
+        old_live = self.fish.live_vectorizer
+        new_vec.track_emergence = bool(getattr(old_live, "track_emergence", False)
                                        or getattr(self.fish, "living_vocab", False))
-        new_vec.emerge_half_life = getattr(self.fish.vectorizer, "emerge_half_life",
+        new_vec.emerge_half_life = getattr(old_live, "emerge_half_life",
                                            new_vec.emerge_half_life)
         fed = 0
         for c in crystals:
@@ -3030,10 +3281,10 @@ class FishEngine:
                 if fed % log_every == 0:
                     _progress("Phase 1: re-feeding", fed, n_total)
         _progress(f"Phase 1 done: {fed} crystals re-fed")
-        self.fish.vectorizer = new_vec
+        self.fish.live_vectorizer = new_vec
 
-        # Phase 2: Re-freeze vocab from refreshed stats
-        _progress("Phase 2: refreezing vocab from refreshed co-occurrence stats")
+        # Phase 2: Elect a vocabulary from the refreshed stats and adopt it as the basis
+        _progress("Phase 2: electing vocab from refreshed co-occurrence stats")
         seed_terms, seed_weight = self._resolve_seed_terms()
         # PROTECT THE NAME. get_vocab has taken a `protect` frozenset since it
         # was written -- "the scoring rule can never again elect an axis set a
@@ -3050,60 +3301,22 @@ class FishEngine:
             recency_half_life=recency_half_life,
             protect=protected_vocab(),
         )
-        self.fish.vocab = new_vocab
-        self.fish.frozen = True
-        self.fish.epoch += 1
+        # revectorize=False: this verb runs Phases 3-5 itself, below, with its own progress.
+        self._adopt_basis(new_vocab, "revectorize", revectorize=False)
         _progress(f"Phase 2 done: vocab_size={len(new_vocab)}")
 
-        # Phase 3: Re-vectorize every crystal against new vocab
-        _progress(f"Phase 3: re-vectorizing {n_total} crystals against new vocab")
-        revectored = 0
-        failed = 0
-        first_error = None
-        first_error_type = None
-        for c in crystals:
-            if not c.text:
-                continue
-            try:
-                c.mi_vector = new_vec.mi_ache_vector(c.text, new_vocab)
-                c.ache = new_vec.ache_relevance(c.text)
-                c.resonance = c.mi_vector
-                c.couplings = []  # force recompute in rebuild_formations
-                revectored += 1
-                if revectored % log_every == 0:
-                    _progress("Phase 3: re-vectorizing", revectored, n_total)
-            except Exception as e:
-                # Keeps the OLD vector for this crystal; counted and reported, never silent.
-                failed += 1
-                if first_error is None:
-                    first_error = repr(e)
-                    first_error_type = type(e).__name__
-        _progress(f"Phase 3 done: {revectored} crystals re-vectorized")
+        res = self._revectorize_in_basis(_progress)
+        failed = res["failed"]
         if failed:
-            self.degraded["revectorize_failed"] += failed
-            self._warn_once(("revectorize_failed", first_error_type),
-                            f"[linafish] revectorize: {failed} of {n_total} crystals kept their OLD vector "
-                            f"in {self.state_dir} (first error: {first_error})")
-
-        # Phase 4: Rebuild formations against new vectors
-        _progress(f"Phase 4: rebuilding formations (full recouple over {n_total} crystals)")
-        self.rebuild_formations()
-        post_formations = {f.name for f in self.formations}
-        _progress(f"Phase 4 done: {len(post_formations)} formations")
-
-        # Phase 5: Persist — do not autocommit regardless of engine flag;
-        # revectorize is a bulk rewrite and the caller decides when to commit.
-        _progress("Phase 5: persisting state")
-        # #57: the recomputed vectors live on the crystals, and the crystal
-        # log is append-only — without this rewrite the whole run has zero
-        # durable effect (restart restores stale vectors). Atomic, backed
-        # up, count-verified; raises on mismatch rather than half-writing.
-        rewritten = self.fish._rewrite_crystal_log()
-        _progress(f"Phase 5: crystal log rewritten ({rewritten} crystals)")
+            self.fish.vectors_stale = self._stale_record(
+                f"revectorize: {failed} crystal(s) failed to revectorize ({res['first_error']})", None)
+        else:
+            self.fish.vectors_stale = None
         self.fish._save_state()
         self._save_state(commit=False)
         _progress(f"All phases complete in {_time.monotonic() - _t0:.1f}s")
 
+        post_formations = res["post_formations"]
         survived = pre_formations & post_formations
         dissolved = pre_formations - post_formations
         emerged = post_formations - pre_formations
@@ -3111,10 +3324,11 @@ class FishEngine:
         return {
             "revectorized": True,
             "epoch": self.fish.epoch,
-            "crystals_processed": revectored,
+            "crystals_processed": res["revectored"],
+            "crystals_rewritten": res["rewritten"],
             "failed": failed,
-            "first_error": first_error,
-            "crystals_rewritten": rewritten,
+            "first_error": res["first_error"],
+            "stale": bool(self.fish.vectors_stale),
             "vocab_size": len(new_vocab),
             "vocab_size_before": len(pre_vocab),
             "d": d_val,
@@ -3210,7 +3424,7 @@ class FishEngine:
                     break
                 if c.text:
                     recent_texts.append(c.text)
-            return grounding.verdict(text, self.fish.vectorizer, recent_texts, gamma=top_gamma)
+            return grounding.verdict(text, self.fish.live_vectorizer, recent_texts, gamma=top_gamma)
         except Exception as e:
             return {"band": "error", "error": str(e)}
 
@@ -3238,8 +3452,21 @@ class FishEngine:
         g["route"] = "sparse"
         return g
 
+    def _stamp_stale(self, result: dict) -> dict:
+        """Every taste answer says whether the stored vectors predate the corpus (2.5)."""
+        vs = self.fish.vectors_stale
+        result["stale"] = bool(vs)
+        if vs:
+            result["stale_reason"] = vs.get("reason", "")
+            result["stale_since_epoch"] = vs.get("since_epoch")
+        return result
+
     def taste_sparse(self, text: str, top: int = 5,
                      no_heat: bool | None = None) -> dict:
+        return self._stamp_stale(self._taste_sparse_raw(text, top=top, no_heat=no_heat))
+
+    def _taste_sparse_raw(self, text: str, top: int = 5,
+                          no_heat: bool | None = None) -> dict:
         """``taste_dict`` over the sparse key: same schema, same terminal reasons. ``relevance`` is the BM25 score
         scaled by the best hit (1.0 = best), ``match_count`` is the number of crystals sharing a known term.
         ``grounding`` is the same composition verdict as the dense route (pair evidence from the vectorizer, which does
@@ -3275,7 +3502,15 @@ class FishEngine:
 
     def taste_dict(self, text: str, top: int = 5,
                    no_heat: bool | None = None) -> dict:
+        return self._stamp_stale(self._taste_dict_raw(text, top=top, no_heat=no_heat))
+
+    def _taste_dict_raw(self, text: str, top: int = 5,
+                        no_heat: bool | None = None) -> dict:
         """Structured cross-corpus match. Returns a JSON-serializable dict.
+
+        ``stale`` (2.5, always present): True when the stored vectors predate the current
+        corpus (a large fish that earned a new basis but has not been revectorized); then
+        ``stale_reason`` and ``stale_since_epoch`` say why and since when.
 
         Schema:
             {
@@ -3330,7 +3565,7 @@ class FishEngine:
         ``{"band": "error"}`` rather than raising — the taste still returns.
         """
         if os.environ.get("LINAFISH_TASTE_SPARSE", "off").lower() in ("on", "1", "true"):
-            return self.taste_sparse(text, top=top, no_heat=no_heat)
+            return self._taste_sparse_raw(text, top=top, no_heat=no_heat)
         total = len(self.fish.crystals)
 
         if not self.fish.crystals:
@@ -3405,7 +3640,14 @@ class FishEngine:
         ``taste_dict()`` instead.
         """
         result = self.taste_dict(text, top=top, no_heat=no_heat)
+        vs = self.fish.vectors_stale
+        if vs:
+            return (f"[stale] vectors predate the current corpus ({vs.get('reason', '')}) — run: "
+                    f"linafish revectorize -n {self.name} --state-dir {self.state_dir}\n"
+                    + self._taste_text_body(result))
+        return self._taste_text_body(result)
 
+    def _taste_text_body(self, result: dict) -> str:
         if not result["ok"]:
             messages = {
                 "empty_fish": "Fish is empty. Nothing to match against.",
@@ -3707,6 +3949,8 @@ class FishEngine:
             "formations": len(self.formations),
             "docs_ingested": self.docs_ingested,
             "epoch": self.fish.epoch,
+            "live_doc_count": self.fish.live_vectorizer.doc_count,
+            "vectors_stale": self.fish.vectors_stale,
             "frozen": self.fish.frozen,
             "vocab_size": len(self.fish.vocab),
             "d": self.d,
