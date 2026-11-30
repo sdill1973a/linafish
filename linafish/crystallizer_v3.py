@@ -689,6 +689,9 @@ def protected_vocab():
     return terms or None
 
 
+_BLOB_RUN = re.compile(r"\S{200,}")
+
+
 class MIVectorizer:
     """Compute mutual information vectors from token co-occurrence.
 
@@ -732,6 +735,8 @@ class MIVectorizer:
         # it, every over-cap save before the normalizer fix is a fish whose
         # PMI can never be computed correctly again.
         self.pair_mass_true_total = 0
+        # 2.5.1: None, or the sorted words a BASIS was slimmed to (see slim_to).
+        self.basis_slim = None
         # Cached sum of token_counts.values() — load-bearing perf win.
         # mi() is called O(vocab × tokens-per-doc) times per vectorize()
         # call; without this cache the sum was being recomputed every
@@ -747,8 +752,12 @@ class MIVectorizer:
 
     def tokenize(self, text: str) -> List[str]:
         """Default tokenizer: lowercase alpha tokens.
-        Override for non-text substrates."""
-        return re.findall(r'[a-z]+', text.lower())
+        Override for non-text substrates.
+
+        2.5.1: a run of 200+ non-space characters is skipped first. That is an image or
+        file stored as text (base64, a data: URI), never a word; split into alpha pieces
+        it filled one real fish with 950K junk "words" and 14.9M pair counts."""
+        return re.findall(r'[a-z]+', _BLOB_RUN.sub(' ', text).lower())
 
     def feed(self, text: str):
         """Feed a document to build co-occurrence statistics."""
@@ -1191,6 +1200,8 @@ class MIVectorizer:
             'pair_counts_true_total': true_total,
             'pair_mass_true_total': true_mass,
             'basis_epoch': getattr(self, 'basis_epoch', None),
+            # A slimmed basis (2.5.1) holds only pairs touching these words, on purpose.
+            'basis_slim': getattr(self, 'basis_slim', None),
         }
         _atomic_write_json(path, data)
 
@@ -1222,6 +1233,7 @@ class MIVectorizer:
             )
             return
         self.basis_epoch = data.get('basis_epoch')
+        self.basis_slim = data.get('basis_slim')
         self.token_counts = Counter(data.get('token_counts', {}))
         self.pair_counts = Counter({
             tuple(k.split('|')): v
@@ -1258,7 +1270,7 @@ class MIVectorizer:
         kept = data.get('pair_counts_kept')
         total = max(data.get('pair_counts_total') or 0,
                     self.pair_counts_true_total) or None
-        if kept is not None and total is not None and total > kept:
+        if kept is not None and total is not None and total > kept and not self.basis_slim:
             logging.getLogger(__name__).warning(
                 "MIVectorizer.load: %s holds %d of %d known co-occurrence pairs "
                 "(%d dropped at save). The dropped pairs read as never-"
@@ -1297,6 +1309,30 @@ class MIVectorizer:
                 surprise += math.log2(self.doc_count + 1)  # max surprise for unseen
 
         return surprise / len(set(tokens))
+
+    def slim_to(self, keep) -> int:
+        """Drop every pair that has no token in ``keep``; return how many were dropped.
+
+        For the BASIS only (2.5.1). Every basis read - ``vectorize``/``mi_ache_vector``
+        against the fish's vocab, ``ache_relevance``, the drift check's ``token_counts`` -
+        touches a pair only when one side is a vocab word, so a basis slimmed to its own
+        vocab gives bit-identical vectors at a fraction of the memory (anchor-writing: 9.2M
+        pairs -> the ones touching ~200 words). Unigram counts stay whole. The pair MASS
+        is pinned first so mi()'s denominator does not shrink with the table. The learner
+        (``live_vectorizer``) is never slimmed: vocab election and grounding need all pairs.
+        """
+        keep = set(keep)
+        if not keep:
+            return 0
+        before = len(self.pair_counts)
+        self.pair_mass_true_total = max(self.pair_mass_true_total,
+                                        sum(self.pair_counts.values()))
+        self.pair_counts_true_total = max(self.pair_counts_true_total, before)
+        self.pair_counts = Counter({p: c for p, c in self.pair_counts.items()
+                                    if p[0] in keep or p[1] in keep})
+        self.basis_slim = sorted(keep)
+        self._pair_mass_cache = None
+        return before - len(self.pair_counts)
 
     def mi_ache_vector(self, text: str, vocab: List[str] = None) -> List[float]:
         """The actual formula: MI × ache_relevance.
@@ -1827,6 +1863,14 @@ class UniversalFish:
             self.live_vectorizer.load(self.live_vectorizer_path)
         else:
             self.live_vectorizer.load(self.vectorizer_path)
+            if getattr(self.live_vectorizer, 'basis_slim', None):
+                import logging
+                logging.getLogger(__name__).warning(
+                    "UniversalFish._load_state: %s is missing and %s is a slimmed basis; the "
+                    "learner holds only vocab pairs. Vectors are unaffected; vocab election is. "
+                    "`linafish revectorize` re-reads the crystals and rebuilds it.",
+                    self.live_vectorizer_path, self.vectorizer_path)
+            self.live_vectorizer.basis_slim = None
         if os.path.exists(self.fish_state_path):
             import json, logging
             try:
@@ -1856,6 +1900,13 @@ class UniversalFish:
                                           "crystals": 0, "drift": None}
                 self.sealed = state.get('sealed', False)
                 self.sealed_at = state.get('sealed_at', None)
+                # Slim an unslimmed basis in memory (the file is left as it is; the next
+                # adoption writes it slim). Not on a basis/state mismatch: there the vocab
+                # does not belong to these statistics.
+                _mm = isinstance(self.vectors_stale, dict) and \
+                    self.vectors_stale.get("reason") == "basis/state mismatch"
+                if self.frozen and not _mm:
+                    self._slim_basis(write=False)
                 # Restore the private language. Best-effort by contract: the engine's
                 # load_state skips a bad row rather than raising, because a corrupt
                 # vocabulary must not take the fish down — same discipline as the
@@ -2177,7 +2228,26 @@ class UniversalFish:
         self.frozen = True
         self.epoch += 1
         if self.parser is not None:
+            # Reads ALL pairs (exemplar context), so it runs before the slim.
             self.parser.update_mi_context(self.vectorizer)
+        self._slim_basis(write=True)
+
+    def _slim_basis(self, write: bool) -> None:
+        """Slim the basis to the vocab (2.5.1; ``LINAFISH_SLIM_BASIS=0`` turns it off).
+
+        ``write`` rewrites the basis file slim. The learner file is written FIRST when
+        missing: a fish from before 2.5 has no ``mi_vectorizer_live.json`` and would
+        otherwise rebuild its learner from the slimmed file on the next load.
+        """
+        if os.environ.get("LINAFISH_SLIM_BASIS", "1").strip() == "0":
+            return
+        if not self.vocab or getattr(self.vectorizer, 'basis_slim', None):
+            return
+        if write and not os.path.exists(self.live_vectorizer_path):
+            self.live_vectorizer.save(self.live_vectorizer_path)
+        self.vectorizer.slim_to(self.vocab)
+        if write:
+            self.vectorizer.save(self.vectorizer_path)
 
     def freeze(self, size: int = 200, d: float = 4.0):
         """Elect a vocabulary from the learner's statistics and adopt it as the basis.
