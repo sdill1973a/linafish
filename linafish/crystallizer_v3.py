@@ -384,22 +384,36 @@ CANONICAL_SEED_SET = frozenset(
 def _acquire_lock(lock_path: str, timeout: float = 5.0) -> None:
     """Acquire an exclusive file-based lock.
 
-    Uses ``os.open`` with ``O_CREAT | O_EXCL`` — an atomic
+    Uses ``os.open`` with ``O_CREAT | O_EXCL`` -- an atomic
     create-if-not-exists supported on both POSIX and Windows. If the
     lock file already exists (another writer is mid-save), retry with
-    a short sleep up to ``timeout`` seconds. On timeout, raise
-    ``TimeoutError`` with the lock path so the caller knows which
-    lockfile to inspect if they suspect a stale lock from a crashed
-    writer.
+    a short sleep up to ``timeout`` seconds.
 
-    The lockfile content is the holding PID + a UTC timestamp — not
-    machine-readable, just a diagnostic breadcrumb for a human
-    inspecting a stuck lock.
+    The lockfile body is ``"<pid> <utc-iso>\\n"`` and IS read on
+    collision (#91): on the first collision, then at most once per
+    second, the holder's PID is checked with ``locks.pid_alive``. A
+    holder confirmed dead (``False``) has its lock removed and the loop
+    goes back through ``O_EXCL``, so two stealers cannot both win. A live
+    holder, or an indeterminate answer (empty file mid-write, unparseable
+    body, ``ps`` missing), keeps waiting -- stealing on "don't know" would
+    delete a live writer's lock. Measured on ``exp/eat-lock-wait``: a live
+    holder keeps a lock avg 29 ms / max 358 ms per eat, so a live holder
+    always clears a 5 s wait; only a dead holder's lock is worth stealing.
+
+    This steals on confirmed-dead regardless of lock age, which is a
+    different, stricter test than ``locks.scan_locks`` (doctor's 60 s /
+    300 s age rule, which also acts on age alone when liveness is unknown).
+
+    On timeout, raise ``TimeoutError`` naming the lock path and the last
+    observation of the holder.
     """
+    import logging
     import os
     import time
 
     start = time.monotonic()
+    last_check = None
+    observed = "lockfile unreadable/indeterminate"
     while True:
         try:
             fd = os.open(
@@ -414,12 +428,38 @@ def _acquire_lock(lock_path: str, timeout: float = 5.0) -> None:
                 os.close(fd)
             return
         except FileExistsError:
+            now = time.monotonic()
+            if last_check is None or now - last_check >= 1.0:
+                last_check = now
+                from .locks import pid_alive, _parse_lock_contents
+                pid = None
+                try:
+                    with open(lock_path, "r", encoding="utf-8", errors="replace") as lf:
+                        raw = lf.read()
+                    pid = _parse_lock_contents(raw)
+                except OSError:
+                    pass
+                alive = pid_alive(pid) if pid is not None else None
+                if alive is False:
+                    try:
+                        os.remove(lock_path)
+                    except FileNotFoundError:
+                        pass
+                    logging.getLogger(__name__).warning(
+                        "[linafish] stole stale lock %s held by dead pid %s",
+                        lock_path, pid,
+                    )
+                    continue
+                if alive is True:
+                    observed = f"holder pid {pid} is alive"
+                else:
+                    observed = "lockfile unreadable/indeterminate"
             if time.monotonic() - start >= timeout:
                 raise TimeoutError(
                     f"Could not acquire lock {lock_path} within "
-                    f"{timeout}s — another writer holds it. "
-                    f"If you believe the holder is dead, inspect "
-                    f"and delete the lockfile manually."
+                    f"{timeout}s -- another writer holds it "
+                    f"({observed}). Run `linafish doctor --scan-locks` "
+                    f"to inspect stale locks."
                 )
             time.sleep(0.05)
 

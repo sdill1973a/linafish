@@ -330,7 +330,8 @@ class FishHandler(BaseHTTPRequestHandler):
                 content_type="application/json")
 
         elif self.path == "/shutdown":
-            self._respond(200, "Shutting down — nssm will restart.")
+            self._respond(200, "Shutting down. Restart is up to your supervisor (systemd/NSSM/none) "
+                          "- this process will not come back on its own.")
             def _do_shutdown():
                 stop = getattr(self.__class__, "_stop_maintenance", None)
                 if stop is not None:
