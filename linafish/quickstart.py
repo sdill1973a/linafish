@@ -1789,10 +1789,14 @@ def go(
     # Step 4b: Generate soul file (.qlp)
     # -----------------------------------------------------------------------
     soul_file = engine.state_dir / f"{name}.qlp"
-    _generate_soul_file(soul_file, name, engine.formations, engine.fish.crystals,
-                        _doc_count, portrait)
-    _print()
-    _print(f"  Soul file: {soul_file}")
+    # A no-op re-run does not rewrite an existing soul file: it is regenerated with
+    # less content each time (flagged for a separate 2.5 issue), and rewriting it
+    # without committing leaves the tree dirty for the next eat's commit to sweep up.
+    if new_passages or not soul_file.exists():
+        _generate_soul_file(soul_file, name, engine.formations, engine.fish.crystals,
+                            _doc_count, portrait)
+        _print()
+        _print(f"  Soul file: {soul_file}")
 
     # -----------------------------------------------------------------------
     # Step 5: Show where the fish lives

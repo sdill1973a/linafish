@@ -20,6 +20,8 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
   empty; `revert` without `-n` discovers the fish like `history`/`diff`.
 - Bare `linafish eat` skips byte-identical passages by default (#54) and says
   `N passages already held (skipped)`; `--allow-duplicates` restores the old behaviour.
+- `revert` previews net crystals removed (added - deleted), so a rewrite commit no longer reads as
+  an empty fish. A no-op `go` re-run no longer rewrites the soul file (`.qlp`), leaving the tree clean.
 
 ## [2.4.2] - 2026-11-14
 

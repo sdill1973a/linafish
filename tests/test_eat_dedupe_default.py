@@ -44,8 +44,9 @@ def test_bare_eat_dedupes_by_default(tmp_path):
 
 def test_eat_allow_duplicates_opts_out(tmp_path):
     f = _file(tmp_path)
-    _run(tmp_path, f)
+    assert _run(tmp_path, f).returncode == 0
     n = _count(tmp_path)
+    assert n > 0
     assert _run(tmp_path, f, "--allow-duplicates").returncode == 0
     assert _count(tmp_path) == 2 * n
 

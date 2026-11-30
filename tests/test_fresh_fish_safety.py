@@ -127,3 +127,52 @@ def test_revert_discovers_the_fish_without_n(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert "removes" in r.stdout
     assert len(_eng(sd).fish.crystals) == post_go
+
+
+def _git(sd, *a):
+    return subprocess.run(["git", *a], cwd=sd, capture_output=True, text=True).stdout
+
+
+def test_revert_preview_rewrite_commit_is_not_an_empty_fish(tmp_path, capsys):
+    """A +N -N rewrite of the crystals file (revectorize/compact shape) removes nothing."""
+    sd = _go(tmp_path)
+    e = _eng(sd)
+    cf = Path(sd) / "t_crystals.jsonl"
+    lines = cf.read_text(encoding="utf-8").splitlines()
+    assert lines
+    cf.write_text("\n".join(l + " " for l in lines) + "\n", encoding="utf-8")  # same count, new bytes
+    e._git_commit("revectorize-like rewrite")
+    p = _eng(sd).revert_preview("HEAD")
+    assert p["crystals_removed"] == 0, p
+    from linafish.__main__ import cmd_revert
+    monkey_in = argparse.Namespace(ref="HEAD", yes=True, name="t", state_dir=str(sd))
+    cmd_revert(monkey_in)
+    assert "EMPTY" not in capsys.readouterr().out
+
+
+def test_go_noop_leaves_tree_clean_and_revert_keeps_go(tmp_path):
+    sd = _go(tmp_path)
+    post_go = len(_eng(sd).fish.crystals)
+    n_hist = len(_eng(sd).history())
+    _go(tmp_path)  # nothing new
+    assert _git(sd, "status", "--porcelain").strip() == "", _git(sd, "status", "--porcelain")
+    assert len(_eng(sd).history()) == n_hist
+    _eng(sd, git_autocommit=True).eat_path(_extra(tmp_path))
+    assert _eng(sd).revert("HEAD")["success"]
+    assert len(_eng(sd).fish.crystals) == post_go
+
+
+def test_go_incremental_rerun_with_one_new_doc_commits_once(tmp_path):
+    sd = _go(tmp_path)
+    n_hist = len(_eng(sd).history())
+    (tmp_path / "docs" / "n9.txt").write_text(EXTRA + "\n", encoding="utf-8")
+    _go(tmp_path)
+    h = _eng(sd).history()
+    assert len(h) == n_hist + 1, h
+    assert re.search(r"go: t \| .* 1 new passages", h[0]), h
+
+
+def test_eat_many_counts_skipped_duplicates(tmp_path):
+    e = FishEngine(state_dir=tmp_path / "sd", name="t", dedupe=True)
+    r = e.eat_many([DOCS[0], DOCS[0]], source="x")
+    assert r["crystals_added"] == 1 and r["skipped_duplicates"] == 1, r

@@ -1507,8 +1507,9 @@ class FishEngine:
 
     def revert_preview(self, ref: str = "HEAD") -> dict:
         """Measure what ``revert(ref)`` would drop: {subject, crystals_removed,
-        crystals_total, error}. Added crystal lines in that commit are what the
-        revert removes; a root commit removes everything."""
+        crystals_total, error}. Net lines added (added - deleted) in that commit
+        are what the revert removes: a +N -N rewrite (revectorize/compact) removes
+        none; a root commit removes everything."""
         total = len(self.fish.crystals)
         rc, subj, err = self._git_run("log", "-1", "--format=%s", ref)
         if rc != 0:
@@ -1526,8 +1527,9 @@ class FishEngine:
         removed = 0
         for line in (num or "").splitlines():
             parts = line.split("\t")
-            if parts and parts[0].isdigit():
-                removed += int(parts[0])
+            if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():  # "-\t-" = binary, skip
+                removed += int(parts[0]) - int(parts[1])
+        removed = max(0, removed)
         return {"subject": subj.strip(), "crystals_removed": removed,
                 "crystals_total": total, "error": None}
 
