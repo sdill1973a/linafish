@@ -10,7 +10,7 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ---
 
-## [2.5.0] — unreleased
+## [2.5.0] - 2026-11-29
 
 ### Fixed
 
@@ -52,6 +52,13 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
   `_re_eat_locked` and the `go` batch path (re-elected and never revectorized) route through the same
   primitive.
 - living_vocab fish now grow at basis adoption, not on every eat — per-eat growth buried old memories (2.4.2 Known); large living fish flag stale until `linafish revectorize` runs.
+
+### Notes
+
+- **Memory:** the basis is a second copy of the vectorizer statistics, so vectorizer memory roughly
+  doubles. Measured: +65 MB on a 5,000-crystal fish; a very large fish (millions of co-occurrence
+  pairs) can need on the order of a gigabyte more. Slimming the basis to what vectorization reads
+  is planned.
 
 ## [2.4.2] - 2026-11-14
 

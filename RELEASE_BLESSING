@@ -47,3 +47,11 @@ v2.4.1
 # real fish. Known (in CHANGELOG): a second eat buries the first until revectorize — older than 2.4.1, 2.5 item.
 # Line typed by Anchor on his instruction, attributed.
 v2.4.2
+
+# 2026-11-29 ~20:5x CST — Captain authorized v2.5.0 in session 01L5FeWKokL29Fu4PU8eDJvZ: "yes" (to "Release 2.5.0 to
+# PyPI now?"), after "lets go". Before tagging: four fix branches (lock+deps, fresh-fish safety, organs-can-fail,
+# second-eat burial), each cold-reviewed by Q and a context-free Opus API call (one GPT-5.5 tiebreak), fix rounds
+# verified; merged tree 736 passed / 0 failed; clean room 3/3 from the built wheel on a fresh RunPod box for
+# py3.10/3.11/3.12; real school-fish copies at parity with 2.4.2; privacy gate HARD clean on the sdist.
+# Line typed by Anchor on his instruction, attributed.
+v2.5.0
