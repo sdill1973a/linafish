@@ -1505,6 +1505,34 @@ class FishEngine:
         rc2, stat, _ = self._git_run("diff", "--stat", ref)
         return {"fish_diff": out, "stat": stat}
 
+    def revert_preview(self, ref: str = "HEAD") -> dict:
+        """Measure what ``revert(ref)`` would drop: {subject, crystals_removed,
+        crystals_total, error}. Net lines added (added - deleted) in that commit
+        are what the revert removes: a +N -N rewrite (revectorize/compact) removes
+        none; a root commit removes everything."""
+        total = len(self.fish.crystals)
+        rc, subj, err = self._git_run("log", "-1", "--format=%s", ref)
+        if rc != 0:
+            return {"subject": "", "crystals_removed": None, "crystals_total": total,
+                    "error": (err or "git log failed").strip().splitlines()[0] if (err or "").strip() else "git log failed"}
+        fname = f"{self.name}_crystals.jsonl"
+        rc2, _, _ = self._git_run("rev-parse", "--verify", "--quiet", f"{ref}~1")
+        if rc2 != 0:
+            return {"subject": subj.strip(), "crystals_removed": total,
+                    "crystals_total": total, "error": None}
+        rc3, num, err3 = self._git_run("diff", "--numstat", f"{ref}~1", ref, "--", fname)
+        if rc3 != 0:
+            return {"subject": subj.strip(), "crystals_removed": None, "crystals_total": total,
+                    "error": (err3 or "git diff failed").strip().splitlines()[0] if (err3 or "").strip() else "git diff failed"}
+        removed = 0
+        for line in (num or "").splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():  # "-\t-" = binary, skip
+                removed += int(parts[0]) - int(parts[1])
+        removed = max(0, removed)
+        return {"subject": subj.strip(), "crystals_removed": removed,
+                "crystals_total": total, "error": None}
+
     def revert(self, ref: str = "HEAD"):
         """Revert to a previous state."""
         rc, out, err = self._git_run("revert", ref, "--no-edit")
@@ -2378,11 +2406,14 @@ class FishEngine:
         # has already landed in memory.
         prev_total = len(self.fish.crystals)
         crystals_added = 0
+        skipped_duplicates = 0
         batch_succeeded = False
         try:
             for i, text in enumerate(valid):
                 before = len(self.fish.crystals)
                 crystal = self.fish.crystallize_text(text, source=source)
+                if not crystal and getattr(self.fish, "_last_skip_reason", None) == "duplicate":
+                    skipped_duplicates += 1
                 if crystal:
                     self.docs_ingested += 1
                     self._last_source = source
@@ -2417,6 +2448,7 @@ class FishEngine:
             "total_crystals": len(self.fish.crystals),
             "formations": len(self.formations),
             "batch_size": len(valid),
+            "skipped_duplicates": skipped_duplicates,
         }
 
     # -------------------------------------------------------------------
@@ -2486,10 +2518,13 @@ class FishEngine:
         # Crystallize all — with progress output every 10 docs
         source_name = path.name if not path.is_dir() else str(path)
         new_crystals = []
+        skipped_duplicates = 0
         for i, text in enumerate(texts):
             c = self.fish.crystallize_text(text, source=source_name)
             if c:
                 new_crystals.append(c)
+            elif getattr(self.fish, "_last_skip_reason", None) == "duplicate":
+                skipped_duplicates += 1
             if (i + 1) % 10 == 0 or (i + 1) == total:
                 import logging as _log; _log.getLogger(__name__).debug(f"[{i+1}/{total}] {len(new_crystals)} crystals...")
 
@@ -2508,14 +2543,20 @@ class FishEngine:
             if self.current_snapshot is None:
                 self.current_snapshot = self._build_state_snapshot()
 
+            self._last_source = source_name
+            self._last_new_crystals = len(new_crystals)
             self._save_state()
             import logging as _log; _log.getLogger(__name__).debug(f"  Done: {len(new_crystals)} crystals, {len(self.formations)} formations, "
                   f"R(n)={r_n:.4f}")
+
+        if not new_crystals:
+            self._last_new_crystals = 0  # no stale count from a previous call
 
         return {
             "crystals_added": len(new_crystals),
             "total_crystals": len(self.fish.crystals),
             "formations": len(self.formations),
+            "skipped_duplicates": skipped_duplicates,
         }
 
     # -------------------------------------------------------------------

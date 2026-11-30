@@ -1789,10 +1789,14 @@ def go(
     # Step 4b: Generate soul file (.qlp)
     # -----------------------------------------------------------------------
     soul_file = engine.state_dir / f"{name}.qlp"
-    _generate_soul_file(soul_file, name, engine.formations, engine.fish.crystals,
-                        _doc_count, portrait)
-    _print()
-    _print(f"  Soul file: {soul_file}")
+    # A no-op re-run does not rewrite an existing soul file: it is regenerated with
+    # less content each time (flagged for a separate 2.5 issue), and rewriting it
+    # without committing leaves the tree dirty for the next eat's commit to sweep up.
+    if new_passages or not soul_file.exists():
+        _generate_soul_file(soul_file, name, engine.formations, engine.fish.crystals,
+                            _doc_count, portrait)
+        _print()
+        _print(f"  Soul file: {soul_file}")
 
     # -----------------------------------------------------------------------
     # Step 5: Show where the fish lives
@@ -1910,6 +1914,17 @@ def go(
     _print("  Live connection (automatic, no pasting):")
     _print(f"    linafish http {_fish_args}   Any AI that can fetch a URL")
     _print(f"    linafish serve {_fish_args}  Claude Code (MCP)")
+
+    # One commit per run, after every file go writes (t.qlp included);
+    # one commit per run (never per eat — fish-repo-hygiene). Without it the repo
+    # holds only the init commit, and the first later `eat` commits go's work and its
+    # own together, so `revert` deletes the whole fish. Nothing new -> nothing to commit.
+    # A re-run that adds nothing skips it: the soul file (.qlp) is regenerated on
+    # every run and differs in content, which would otherwise commit as a no-op "go".
+    if new_passages:
+        engine._git_commit(
+            f"go: {name} | {_doc_count} documents, {new_passages} new passages | "
+            f"{len(engine.fish.crystals)}c {len(engine.formations)}f")
 
     # -----------------------------------------------------------------------
     # Step 8: Optional HTTP server

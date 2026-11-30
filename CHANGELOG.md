@@ -17,6 +17,14 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 - A lockfile left by a dead writer is now stolen instead of stalling every state write for the full timeout (#91). A live or unknown holder is still waited on; the timeout error says which.
 - `/shutdown` no longer claims "nssm will restart"; it says restart is up to your supervisor (#55).
 - `tomli` is now declared as a dependency on Python 3.10 (the heart needs a TOML parser there). The "no dependencies" promise holds for 3.11+.
+- `linafish go` now commits its work (`go: <name> | N documents, M new passages | ...`), so a later
+  `eat` followed by `revert` no longer deletes the whole fish. `eat` commits name their source
+  (`ate: <file> | 21c 5f | +15`). `revert` says what it will drop and warns when the fish would be
+  empty; `revert` without `-n` discovers the fish like `history`/`diff`.
+- Bare `linafish eat` skips byte-identical passages by default (#54) and says
+  `N passages already held (skipped)`; `--allow-duplicates` restores the old behaviour.
+- `revert` previews net crystals removed (added - deleted), so a rewrite commit no longer reads as
+  an empty fish. A no-op `go` re-run no longer rewrites the soul file (`.qlp`), leaving the tree clean.
 
 ## [2.4.2] - 2026-11-14
 

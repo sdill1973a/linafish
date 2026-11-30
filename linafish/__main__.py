@@ -88,8 +88,10 @@ def cmd_eat(args):
         else:
             name = source.stem
             print(f"  No fish found here — creating '{name}'")
+    dedupe = not getattr(args, "allow_duplicates", False)
     engine = FishEngine(state_dir=_resolve_state_dir(name, explicit_root),
                         name=name,
+                        dedupe=dedupe,  # same default as listen; read-only verbs don't pay for it
                         git_autocommit=True)  # one eat, one commit — the interactive contract (review R2)
     result = engine.eat_path(source)
 
@@ -106,8 +108,17 @@ def cmd_eat(args):
               f"A sealed fish does not grow again.", file=sys.stderr)
         sys.exit(1)
 
+    skipped = result.get("skipped_duplicates", 0)
+    if result.get("crystals_added", 0) == 0 and skipped:
+        # Success, not a no-op failure (go's four-quantities precedent): the fish
+        # already holds all of it. Say so; don't reprint the portrait.
+        print(f"  {skipped} passages already held (skipped)")
+        print(f"  Fish '{engine.name}' holds {result.get('total_crystals', 0)} crystals; nothing new in {source}.")
+        return
     print(f"  {result.get('crystals_added', 0)} crystals added "
           f"({result.get('total_crystals', 0)} total) from {source}")
+    if skipped:
+        print(f"  {skipped} passages already held (skipped)")
     print(f"  {result.get('formations', 0)} formations")
 
     # Read the fish.md FishEngine wrote during eat_path
@@ -846,8 +857,16 @@ def cmd_revert(args):
     """Revert the fish to a previous state."""
     engine = _resolve_engine(args)
     ref = args.ref or "HEAD"
+    pv = engine.revert_preview(ref)
+    print(f'This will undo: "{pv["subject"]}"' if pv["subject"] else f"This will undo: {ref}")
+    if pv["error"]:
+        print(f"  (could not read what this commit holds \u2014 git said: {pv['error']})")
+    else:
+        k, tot = pv["crystals_removed"], pv["crystals_total"]
+        print(f"  removes {k} of {tot} crystals from fish '{engine.name}'")
+        if tot and k >= tot:
+            print("  THE FISH WILL BE EMPTY afterwards.")
     if not args.yes:
-        print(f"This will revert: {ref}")
         try:
             confirm = input("Are you sure? [y/N] ").strip().lower()
         except (EOFError, KeyboardInterrupt):
@@ -3467,6 +3486,8 @@ def main():
     eat_p.add_argument("--hint", help="Context hint (no-op since v3 MIVectorizer; accepted so old scripts do not break)")
     eat_p.add_argument("--vocab", type=_user_path, help="Path to domain vocabulary JSON (no-op since v3 MIVectorizer; accepted so old scripts do not break)")
     eat_p.add_argument("--state-dir", help="Fish state directory (default ~/.linafish)")
+    eat_p.add_argument("--allow-duplicates", action="store_true",
+                       help="Re-eat byte-identical text (default: skip it, and say so)")
 
     # taste
     taste_p = sub.add_parser("taste", help="Preview fish contents")
@@ -3644,7 +3665,7 @@ def main():
     revert_p = sub.add_parser("revert", help="Roll back to a previous state")
     revert_p.add_argument("ref", nargs="?", default="HEAD", help="Git ref to revert (default: HEAD)")
     revert_p.add_argument("-y", "--yes", action="store_true", help="Skip confirmation")
-    revert_p.add_argument("-n", "--name", default="linafish", help="Fish name")
+    revert_p.add_argument("-n", "--name", default=None, help="Fish name (default: discover the fish here)")
     revert_p.add_argument("--state-dir", type=_user_path, help="State directory")
 
     # school — the river and the nets
