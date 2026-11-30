@@ -2728,7 +2728,6 @@ class FishEngine:
         if not new_crystals:
             self._last_new_crystals = 0  # no stale count from a previous call
 
-        return {
         out = {
             "crystals_added": len(new_crystals),
             "total_crystals": len(self.fish.crystals),
