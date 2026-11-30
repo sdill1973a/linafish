@@ -10,7 +10,55 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ---
 
-## [Unreleased]
+## [2.5.0] - 2026-11-29
+
+### Fixed
+
+- A lockfile left by a dead writer is now stolen instead of stalling every state write for the full timeout (#91). A live or unknown holder is still waited on; the timeout error says which.
+- `/shutdown` no longer claims "nssm will restart"; it says restart is up to your supervisor (#55).
+- `tomli` is now declared as a dependency on Python 3.10 (the heart needs a TOML parser there). The "no dependencies" promise holds for 3.11+.
+- `linafish go` now commits its work (`go: <name> | N documents, M new passages | ...`), so a later
+  `eat` followed by `revert` no longer deletes the whole fish. `eat` commits name their source
+  (`ate: <file> | 21c 5f | +15`). `revert` says what it will drop and warns when the fish would be
+  empty; `revert` without `-n` discovers the fish like `history`/`diff`.
+- Bare `linafish eat` skips byte-identical passages by default (#54) and says
+  `N passages already held (skipped)`; `--allow-duplicates` restores the old behaviour.
+- `revert` previews net crystals removed (added - deleted), so a rewrite commit no longer reads as
+  an empty fish. A no-op `go` re-run no longer rewrites the soul file (`.qlp`), leaving the tree clean.
+- `repersist_tail` returned 0 from every failure branch and no caller read it, so a crystal could sit on disk without its formation and couplings, silently. It now records `_last_repersist_reason`, `eat`/`eat_many`/`eat_path` count it in `engine.degraded["repersist_tail"]`, warn once, and `eat()` returns `"repersisted": False` when it fires.
+- `revectorize_all` reported `revectorized: True` while per-crystal failures were swallowed (`except: pass`). The result now carries `failed` and `first_error`, `degraded["revectorize_failed"]` counts them, and `linafish revectorize` prints a warning and exits 2 (after committing) when any crystal kept its old vector.
+- The eat gate treated a vectorizer exception exactly like a fish with no vocab ("unpredictable", admit). It still fails open, but `eat()` now returns `"gate_error"`, `degraded["gate_error"]` counts it, and it warns once per process (the counter keeps counting; poll `health()["degraded"]`).
+- The sparse taste route turned a probe/gamma exception into gamma 0.0, which read as "nothing resonated". It now reports `grounding.band: "error"` with `grounding.error`, a top-level `probe_error`, and `degraded["taste_probe_error"]`.
+- `health()` always carries a `degraded` dict (all zeros is the healthy reading).
+- **The second-eat burial** (the 2.4.2 "Known" block below stays as the record). Feed batch A, then
+  batch B on another topic, and every A note stopped finding itself (30/30 -> 0/30; `linafish
+  revectorize` restored it). Mechanism: `learn()` cleared `frozen`, so every eat re-elected the
+  vocabulary, AND vectorization reads the vectorizer's live statistics, so a stored vector was "this
+  text against the statistics of the minute it was eaten" while a query probe was "this text against
+  today's" (`linafish live` kept positions append-only and still scored 0/30). 2.5 holds one basis,
+  `(vocab, a snapshot of the vectorizer statistics)`: `fish.vectorizer` is the basis, the new
+  `fish.live_vectorizer` is the learner, and the basis changes through ONE primitive
+  (`FishEngine._adopt_basis`) - on the first eat, on re-eat, on `revectorize`, and when a sampled
+  self-gamma drift check says the fish has moved topic. Stored vectors, new vectors and query probes
+  all read the same object, so exact self-recall is 1.0 by construction. A fish under
+  `LINAFISH_REVEC_SYNC_MAX` crystals (default 2000) revectorizes on adoption; a larger one keeps its OLD basis
+  (nothing is buried) and is marked **stale** until `linafish revectorize` adopts the new one: `taste_dict` always carries `"stale"` (plus `stale_reason`,
+  `stale_since_epoch`), `taste()` prepends a `[stale]` line, `health()` carries `vectors_stale` and
+  `live_doc_count`, `linafish eat` and `doctor` print the `linafish revectorize` hint. `revectorize`
+  clears it (not if a crystal failed to revectorize). Old fish load with their stored statistics as
+  the basis and are not stale; a new `mi_vectorizer_live.json` holds the learner.
+  Knobs (env or `FishEngine` kwarg): `LINAFISH_REVEC_SYNC_MAX` (2000), `LINAFISH_DRIFT_MIN_DOCS` (8),
+  `LINAFISH_DRIFT_MIN_FRAC` (0.05), `LINAFISH_DRIFT_SAMPLE` (16), `LINAFISH_DRIFT_FLOOR` (0.75), `LINAFISH_DRIFT_NOVEL` (0.15: fraction of recent-doc tokens the basis never saw; adopts or flags stale on a topic shift that self-gamma cannot see).
+  `_re_eat_locked` and the `go` batch path (re-elected and never revectorized) route through the same
+  primitive.
+- living_vocab fish now grow at basis adoption, not on every eat — per-eat growth buried old memories (2.4.2 Known); large living fish flag stale until `linafish revectorize` runs.
+
+### Notes
+
+- **Memory:** the basis is a second copy of the vectorizer statistics, so vectorizer memory roughly
+  doubles. Measured: +65 MB on a 5,000-crystal fish; a very large fish (millions of co-occurrence
+  pairs) can need on the order of a gigabyte more. Slimming the basis to what vectorization reads
+  is planned.
 
 ## [2.4.2] - 2026-11-14
 
@@ -120,6 +168,7 @@ changes by default.
   withdraws the AI-judged results, and that is the one a new reader should land on.
 
 ### Known (measured 2026-11-14, not fixed — a design call, see the release review)
+**Fixed in 2.5.0** — see "The second-eat burial" under [2.5.0] above; this block stays as the record of the measurement.
 - **Every re-freeze makes earlier crystals lose to the newest batch.** `eat_path` and
   per-text `eat` re-elect the vocabulary and bump the epoch on every call (a served
   21K-crystal fish reads epoch 40,210). Stored vectors keep the statistics of the day

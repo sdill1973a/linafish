@@ -11,7 +11,7 @@ name = "linafish"
 dynamic = ["version"]
 description = "Your mind. Versioned. Everywhere. A cognitive overlay any AI can read. Local, private, deterministic. No cloud. No accounts. No telemetry."
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ['tomli>=1.1.0; python_version < "3.11"']
 readme = {file = "README.md", content-type = "text/markdown"}
 license = {text = "MIT"}
 authors = [
