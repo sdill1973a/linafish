@@ -981,6 +981,10 @@ def cmd_revectorize(args):
           f"Emerged: {len(result['emerged'])}")
     print(f"  Vocab (top 15): {result['vocab_sample']}")
     print(f"  Epoch: {result['epoch']}")
+    if result.get("failed"):
+        print(f"  WARNING: {result['failed']} of {n} crystals kept their OLD vector "
+              f"(first error: {result.get('first_error')})", file=sys.stderr)
+        sys.exit(2)
 
 
 def cmd_compact(args):

@@ -224,6 +224,10 @@ class FishEngine:
         from .habituation import habituation_from_env
         self.habituation = habituation_from_env()
         self.refusals: Dict[str, int] = {}
+        # Organs that can fail must say so: counters for failures that used to be swallowed.
+        # An empty-of-nonzero dict is the healthy reading; health() always carries it.
+        self.degraded: Dict[str, int] = {
+            "repersist_tail": 0, "revectorize_failed": 0, "gate_error": 0, "taste_probe_error": 0}
         self._habituation_path = self.state_dir / f"{name}_habituation.json"
         try:
             if self._habituation_path.exists():
@@ -914,6 +918,7 @@ class FishEngine:
     # repo warns once per process instead of once per eat. Class-level on
     # purpose: short-lived CLI engines in a loop should stay quiet too.
     _git_warned: set = set()
+    _degraded_warned: set = set()
 
     def _git_commit(self, message: str = "Fish updated") -> bool:
         """Commit current state to git. Returns True iff a commit was made.
@@ -967,6 +972,27 @@ class FishEngine:
             return False
 
         self._git_warn("commit", err or out)
+        return False
+
+    def _warn_once(self, key: tuple, msg: str) -> None:
+        """Log a degraded-organ warning once per signature (class-level, like _git_warned). ASCII only."""
+        key = (str(self.state_dir),) + tuple(key)
+        if key in self._degraded_warned:
+            return
+        self._degraded_warned.add(key)
+        import logging as _log
+        _log.getLogger(__name__).warning(msg)
+
+    def _check_repersist(self, n: int, k: int) -> bool:
+        """Read repersist_tail's verdict. True = all k lines reached disk. Never raises, never retries (the
+        crystal itself is already durable via _persist_crystal)."""
+        if n == k:
+            return True
+        reason = getattr(self.fish, "_last_repersist_reason", None) or "unknown"
+        self.degraded["repersist_tail"] += 1
+        self._warn_once(("repersist_tail", reason),
+                        f"[linafish] repersist_tail wrote {n}/{k} lines ({reason}) in {self.state_dir} -- "
+                        f"formation/couplings for the newest crystals reach disk only on the next full rewrite")
         return False
 
     def _git_warn(self, op: str, detail: str) -> None:
@@ -2203,26 +2229,36 @@ class FishEngine:
             self.refusals["heartbeat"] = self.refusals.get("heartbeat", 0) + 1
             return {"crystals_added": 0, "total_crystals": len(self.fish.crystals),
                     "reason": "heartbeat"}
+        gate_error = None
         if admit:
             vec = None; basis = None
             try:
                 if self.fish.vocab:
                     vec = self.fish.vectorizer.vectorize(text, self.fish.vocab)
                     basis = vocab_basis(self.fish.vocab)
-            except Exception:
+            except Exception as e:
+                # Stays fail-OPEN on purpose: a memory that drops utterances on a bug is the worse
+                # direction. But a broken vectorizer must not read like a fish with no vocab.
                 vec = None; basis = None
+                gate_error = repr(e)
+                self.degraded["gate_error"] += 1
+                self._warn_once(("gate_error", type(e).__name__),
+                                f"[linafish] gate_error: eat gate vectorizer FAILED in {self.state_dir} ({gate_error}) -- "
+                                f"admitting everything unscored; the habituation gate is blind until fixed")
             decision = self.habituation.observe(source, vec, time.time(), basis=basis)
             if not decision.write:
                 self.refusals["habituated"] = self.refusals.get("habituated", 0) + 1
                 return {"crystals_added": 0, "total_crystals": len(self.fish.crystals),
                         "reason": "habituated", "surprise": round(decision.surprise, 4),
-                        "episode_id": decision.episode_id}
+                        "episode_id": decision.episode_id,
+                        **({"gate_error": gate_error} if gate_error is not None else {})}
             if episode_id is None:
                 episode_id, episode_seq = decision.episode_id, decision.episode_seq
                 episode_kind = episode_kind or "stream"
 
         if self.max_crystals is not None and len(self.fish.crystals) >= self.max_crystals:
             return {"crystals_added": 0,
+                    **({"gate_error": gate_error} if gate_error is not None else {}),
                     "total_crystals": len(self.fish.crystals),
                     "ceiling": self.max_crystals,
                     "reason": "ceiling"}
@@ -2260,7 +2296,8 @@ class FishEngine:
                 return {"crystals_added": 0,
                         "total_crystals": len(self.fish.crystals),
                         "reason": getattr(self.fish, "_last_skip_reason", None)
-                                  or "no_signal"}
+                                  or "no_signal",
+                        **({"gate_error": gate_error} if gate_error is not None else {})}
 
             self.docs_ingested += 1
             self._last_source = source
@@ -2278,7 +2315,7 @@ class FishEngine:
             if crystal.episode_id is not None:
                 self._index_episode_crystal(crystal)
             self.rebuild_formations()
-            self.fish.repersist_tail(1)          # the line on disk now carries its formation + couplings
+            repersisted = self._check_repersist(self.fish.repersist_tail(1), 1)   # the line on disk now carries its formation + couplings
             # Eat-latency fix: the crystal is already durable in the JSONL
             # (crystallize_text -> _persist_crystal). Batch the expensive
             # full _save_state (fish.md/codebook rebuild, O(N)) off the hot
@@ -2290,11 +2327,16 @@ class FishEngine:
                 self._save_state()
                 self._eat_count_since_save = 0
 
-            return {
+            result = {
                 "crystals_added": 1,
                 "total_crystals": len(self.fish.crystals),
                 "formations": len(self.formations),
             }
+            if not repersisted:
+                result["repersisted"] = False
+            if gate_error is not None:
+                result["gate_error"] = gate_error
+            return result
 
     # -------------------------------------------------------------------
     # EAT_MANY — batched in-memory ingest
@@ -2432,7 +2474,7 @@ class FishEngine:
         finally:
             # Persist whatever partial work we have regardless of exception
             self.rebuild_formations()
-            self.fish.repersist_tail(crystals_added)
+            self._check_repersist(self.fish.repersist_tail(crystals_added), crystals_added)
             self._save_state(commit=False)
 
         # Optional single-shot commit — only on success, never on exception.
@@ -2533,7 +2575,7 @@ class FishEngine:
             self.fish._compute_couplings(new_crystals)
             self.docs_ingested += 1
             self.rebuild_formations()
-            self.fish.repersist_tail(len(new_crystals))
+            self._check_repersist(self.fish.repersist_tail(len(new_crystals)), len(new_crystals))
 
             # Capture initial R(n) after first batch
             r_n = self._compute_r_n()
@@ -3016,6 +3058,9 @@ class FishEngine:
         # Phase 3: Re-vectorize every crystal against new vocab
         _progress(f"Phase 3: re-vectorizing {n_total} crystals against new vocab")
         revectored = 0
+        failed = 0
+        first_error = None
+        first_error_type = None
         for c in crystals:
             if not c.text:
                 continue
@@ -3027,11 +3072,18 @@ class FishEngine:
                 revectored += 1
                 if revectored % log_every == 0:
                     _progress("Phase 3: re-vectorizing", revectored, n_total)
-            except Exception:
-                # Preserve stale vector if revec fails for this crystal;
-                # caller can inspect counts to detect partial failures.
-                pass
+            except Exception as e:
+                # Keeps the OLD vector for this crystal; counted and reported, never silent.
+                failed += 1
+                if first_error is None:
+                    first_error = repr(e)
+                    first_error_type = type(e).__name__
         _progress(f"Phase 3 done: {revectored} crystals re-vectorized")
+        if failed:
+            self.degraded["revectorize_failed"] += failed
+            self._warn_once(("revectorize_failed", first_error_type),
+                            f"[linafish] revectorize: {failed} of {n_total} crystals kept their OLD vector "
+                            f"in {self.state_dir} (first error: {first_error})")
 
         # Phase 4: Rebuild formations against new vectors
         _progress(f"Phase 4: rebuilding formations (full recouple over {n_total} crystals)")
@@ -3060,6 +3112,8 @@ class FishEngine:
             "revectorized": True,
             "epoch": self.fish.epoch,
             "crystals_processed": revectored,
+            "failed": failed,
+            "first_error": first_error,
             "crystals_rewritten": rewritten,
             "vocab_size": len(new_vocab),
             "vocab_size_before": len(pre_vocab),
@@ -3164,6 +3218,7 @@ class FishEngine:
         """Composition gamma for the sparse route: the dense probe of the query against the top sparse hit's vector.
         No hit, or a probe with no vector, is gamma 0.0 (zero resonance, the conservative direction)."""
         top_gamma = 0.0
+        probe_err = None
         try:
             if ranked:
                 probe = v3_crystallize(text, self.fish.vectorizer, source="query", vocab=self.fish.vocab)
@@ -3171,9 +3226,15 @@ class FishEngine:
                 vec = top.mi_vector if top.mi_vector else top.resonance
                 if probe and probe.mi_vector and vec:
                     top_gamma = float(gamma(probe.mi_vector, vec))
-        except Exception:
+        except Exception as e:
             top_gamma = 0.0
+            probe_err = repr(e)
+            self.degraded["taste_probe_error"] += 1
         g = self._grounding_verdict(text, top_gamma)
+        if probe_err is not None:
+            # a broken probe is not "nothing resonated": "error" is already a documented band
+            g["band"] = "error"
+            g["error"] = probe_err
         g["route"] = "sparse"
         return g
 
@@ -3205,9 +3266,12 @@ class FishEngine:
                             "keywords": list(c.keywords) if c.keywords else []})
             top_ids.add(c.id)
         self._record_feedback_hits(top_ids, no_heat=no_heat)
-        return {"ok": True, "query_keywords": terms[:8], "match_count": idx.candidates(text),
-                "total_crystals": total, "matches": matches,
-                "grounding": self._sparse_grounding(text, ranked)}
+        grounding = self._sparse_grounding(text, ranked)
+        out = {"ok": True, "query_keywords": terms[:8], "match_count": idx.candidates(text),
+               "total_crystals": total, "matches": matches, "grounding": grounding}
+        if grounding.get("band") == "error":
+            out["probe_error"] = grounding.get("error")
+        return out
 
     def taste_dict(self, text: str, top: int = 5,
                    no_heat: bool | None = None) -> dict:
@@ -3649,6 +3713,7 @@ class FishEngine:
             "fish_file": str(self.fish_file),
             "top_formations": formation_names,
             "vocab_sample": self.fish.vocab[:10] if self.fish.vocab else [],
+            "degraded": dict(self.degraded),
         }
 
         # Emergence metrics
