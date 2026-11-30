@@ -2201,8 +2201,9 @@ class FishEngine:
             self.refusals["heartbeat"] = self.refusals.get("heartbeat", 0) + 1
             return {"crystals_added": 0, "total_crystals": len(self.fish.crystals),
                     "reason": "heartbeat"}
+        gate_error = None
         if admit:
-            vec = None; basis = None; gate_error = None
+            vec = None; basis = None
             try:
                 if self.fish.vocab:
                     vec = self.fish.vectorizer.vectorize(text, self.fish.vocab)
@@ -2221,13 +2222,15 @@ class FishEngine:
                 self.refusals["habituated"] = self.refusals.get("habituated", 0) + 1
                 return {"crystals_added": 0, "total_crystals": len(self.fish.crystals),
                         "reason": "habituated", "surprise": round(decision.surprise, 4),
-                        "episode_id": decision.episode_id}
+                        "episode_id": decision.episode_id,
+                        **({"gate_error": gate_error} if gate_error is not None else {})}
             if episode_id is None:
                 episode_id, episode_seq = decision.episode_id, decision.episode_seq
                 episode_kind = episode_kind or "stream"
 
         if self.max_crystals is not None and len(self.fish.crystals) >= self.max_crystals:
             return {"crystals_added": 0,
+                    **({"gate_error": gate_error} if gate_error is not None else {}),
                     "total_crystals": len(self.fish.crystals),
                     "ceiling": self.max_crystals,
                     "reason": "ceiling"}
@@ -2265,7 +2268,8 @@ class FishEngine:
                 return {"crystals_added": 0,
                         "total_crystals": len(self.fish.crystals),
                         "reason": getattr(self.fish, "_last_skip_reason", None)
-                                  or "no_signal"}
+                                  or "no_signal",
+                        **({"gate_error": gate_error} if gate_error is not None else {})}
 
             self.docs_ingested += 1
             self._last_source = source
@@ -2302,7 +2306,7 @@ class FishEngine:
             }
             if not repersisted:
                 result["repersisted"] = False
-            if admit and gate_error is not None:
+            if gate_error is not None:
                 result["gate_error"] = gate_error
             return result
 
@@ -3015,6 +3019,7 @@ class FishEngine:
         revectored = 0
         failed = 0
         first_error = None
+        first_error_type = None
         for c in crystals:
             if not c.text:
                 continue
@@ -3031,10 +3036,11 @@ class FishEngine:
                 failed += 1
                 if first_error is None:
                     first_error = repr(e)
+                    first_error_type = type(e).__name__
         _progress(f"Phase 3 done: {revectored} crystals re-vectorized")
         if failed:
             self.degraded["revectorize_failed"] += failed
-            self._warn_once(("revectorize_failed", first_error),
+            self._warn_once(("revectorize_failed", first_error_type),
                             f"[linafish] revectorize: {failed} of {n_total} crystals kept their OLD vector "
                             f"in {self.state_dir} (first error: {first_error})")
 

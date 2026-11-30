@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from linafish.engine import FishEngine
+from test_persist_after_eat import _disk
 
 TEXTS = [
     "The river carried the lantern downstream past the old mill while the teacher wrote about memory.",
@@ -20,12 +21,12 @@ def _eng(tmp_path):
     return FishEngine(state_dir=tmp_path, name="rp")
 
 
-def _skew(e):
-    """Make the NEXT repersist_tail see an offset that lands mid-line (the verification must refuse)."""
+def _skew(e, by=5):
+    """Make the NEXT repersist_tail see a skewed offset (the verification must refuse)."""
     real = e.fish.repersist_tail
 
     def skewed(k):
-        e.fish.crystals[-k]._log_off -= 5
+        e.fish.crystals[-k]._log_off -= by
         return real(k)
 
     e.fish.repersist_tail = skewed
@@ -41,10 +42,10 @@ def test_id_mismatch_sets_reason_and_counter(tmp_path, caplog):
     for t in TEXTS[:3]:
         e.eat(t, source="test")
     assert e.degraded["repersist_tail"] == 0
-    _skew(e)
+    _skew(e)      # mid-line
     with caplog.at_level(logging.WARNING):
         r = e.eat(TEXTS[3], source="test")
-    assert e.fish._last_repersist_reason in ("id_mismatch", "unparseable_line")
+    assert e.fish._last_repersist_reason == "unparseable_line"
     assert e.degraded["repersist_tail"] == 1
     assert r["repersisted"] is False
     assert r["crystals_added"] == 1
@@ -85,5 +86,61 @@ def test_happy_path_unchanged(tmp_path):
     assert e.degraded["repersist_tail"] == 0
     assert json.loads(e.health())["degraded"] == {k: 0 for k in
         ("repersist_tail", "revectorize_failed", "gate_error", "taste_probe_error")}
-    e2 = _eng(tmp_path)
-    assert sum(1 for c in e2.fish.crystals if c.formation) == len(e.fish.crystals)
+    disk = _disk(Path(tmp_path))
+    assert [d["id"] for d in disk] == [c.id for c in e.fish.crystals]
+    assert all(d.get("formation") for d in disk)           # the TAIL line itself carries formation
+    assert any(d.get("couplings") for d in disk[-3:])
+
+
+def test_id_mismatch_with_line_start_skew(tmp_path):
+    FishEngine._degraded_warned.clear()
+    e = _eng(tmp_path)
+    for t in TEXTS[:3]:
+        e.eat(t, source="test")
+    prev_len = len(e.fish.crystals[-1].text)
+    # land at the START of the previous crystal's line: parses fine, ids differ
+    real = e.fish.repersist_tail
+
+    def skewed(k):
+        e.fish.crystals[-k]._log_off = e.fish.crystals[-k - 1]._log_off
+        return real(k)
+
+    e.fish.repersist_tail = skewed
+    e.eat(TEXTS[3], source="test")
+    assert e.fish._last_repersist_reason == "id_mismatch"
+
+
+def test_zero_k_is_success_and_clears_reason(tmp_path):
+    e = _eng(tmp_path)
+    e.eat(TEXTS[0], source="test")
+    e.fish._last_repersist_reason = "stale"
+    assert e.fish.repersist_tail(0) == 0
+    assert e.fish._last_repersist_reason is None
+
+
+def test_undecodable_bytes_are_unparseable_line(tmp_path):
+    e = _eng(tmp_path)
+    e.eat(TEXTS[0], source="test")
+    c = e.fish.crystals[-1]
+    with open(e.fish.crystal_log_path, "r+b") as f:       # garbage where the tail line begins
+        f.seek(c._log_off)
+        f.write(b"\xff\xfe")
+    assert e.fish.repersist_tail(1) == 0
+    assert e.fish._last_repersist_reason == "unparseable_line"
+
+
+def test_eat_many_skew_counted(tmp_path):
+    FishEngine._degraded_warned.clear()
+    e = _eng(tmp_path)
+    e.eat(TEXTS[0], source="test")
+    _skew(e)
+    e.eat_many(TEXTS[1:4], source="batch")
+    assert e.degraded["repersist_tail"] == 1
+
+
+def test_eat_many_nothing_added_is_not_a_failure(tmp_path):
+    e = _eng(tmp_path)
+    e.eat_many(TEXTS[:2], source="batch")
+    before = e.degraded["repersist_tail"]
+    e.eat_many([], source="batch")
+    assert e.degraded["repersist_tail"] == before == 0

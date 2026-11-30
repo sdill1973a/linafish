@@ -2242,7 +2242,9 @@ class UniversalFish:
         a new crystal adds to OLDER crystals (beyond the tail) still reach disk only on a full rewrite."""
         import json
         self._last_repersist_reason = None
-        if k <= 0 or k > len(self.crystals):
+        if k == 0:
+            return 0                                # nothing to write is success, not a failure
+        if k < 0 or k > len(self.crystals):
             self._last_repersist_reason = "bad_k"
             return 0
         tail = self.crystals[-k:]
@@ -2263,7 +2265,11 @@ class UniversalFish:
         try:
             with open(self.crystal_log_path, 'r+', encoding='utf-8') as f:
                 f.seek(off)
-                lines = f.read().splitlines()
+                try:
+                    lines = f.read().splitlines()
+                except (UnicodeDecodeError, ValueError):
+                    self._last_repersist_reason = "unparseable_line"
+                    return 0
                 ids = []
                 for line in lines:
                     try:
