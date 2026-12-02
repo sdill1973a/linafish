@@ -16,6 +16,18 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ### Added
 
+- **Update check you can toggle — OFF by default.** `linafish updates on|off|status|now`. When on, linafish looks at
+  PyPI at most once a day after a command, times out in 2 s, and prints one line to a terminal only when a strictly
+  newer release exists. Never in pipes, servers or service logs. `LINAFISH_UPDATE_CHECK=1/0` overrides the saved
+  setting. Settings live in `~/.config/linafish/`, never in a fish's state dir.
+
+### Fixed
+
+- `doctor --check-updates` told a build AHEAD of PyPI to "update" (a downgrade): it compared versions as text. It now
+  compares them as versions and says when you are ahead.
+
+### Added (Chartered Fish)
+
 - **Chartered fish.** A school member can carry a charter — `<member>/charter.json`, `{"about": "...", "terms": [...]}` —
   a base list of what it is about. A chartered member eats only text that touches its charter; the rest slides past
   (the central fish still keeps everything). Text that touches most charters at once (boilerplate, ritual text) is

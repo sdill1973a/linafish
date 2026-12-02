@@ -2916,10 +2916,13 @@ def cmd_doctor(args):
                 data = json.loads(r.read().decode("utf-8"))
             latest = data.get("info", {}).get("version", "unknown")
             print(f"  Latest on PyPI: {latest}")
-            if latest != version and not is_editable:
+            from .update_check import is_newer
+            if is_newer(latest, version) and not is_editable:
                 print(f"  [!] You're on {version}, latest is {latest}. Run `linafish update`.")
             elif is_editable:
                 print(f"  (editable install — pull git instead of running update)")
+            elif is_newer(version, latest):
+                print(f"  [+] You're ahead of PyPI ({version} > {latest}) — a dev or unreleased build.")
             else:
                 print(f"  [+] You're up to date.")
         except Exception as e:
@@ -3194,6 +3197,12 @@ def cmd_capabilities(args):
     print("  docs/research.md, docs/testing.md, docs/worked-example.md")
 
 
+def _cmd_updates(args):
+    """Turn the PyPI update check on/off, see its status, or check now."""
+    from .update_check import cmd_updates
+    cmd_updates(args)
+
+
 # The dispatch table IS the command list. `capabilities` derives from this, never a literal.
 _COMMAND_TABLE = {
     "go": cmd_go,
@@ -3240,6 +3249,7 @@ _COMMAND_TABLE = {
     "feedback": cmd_feedback,
     "capabilities": cmd_capabilities,
     "update": cmd_update,
+    "updates": _cmd_updates,
     "doctor": cmd_doctor,
     "introduce": cmd_introduce,
 }
@@ -3740,6 +3750,12 @@ def main():
         help="Health check: python, linafish version, install mode, deps, daemons, fish health.")
     doctor_p.add_argument("--name", help="Optional fish name to inspect")
     doctor_p.add_argument("--state-dir", type=_user_path, help="Fish state directory (default ~/.linafish)")
+    updates_p = sub.add_parser("updates",
+        help="Toggle the PyPI update check (OFF by default): on | off | status | now")
+    updates_p.add_argument("action", nargs="?", default="status",
+        choices=["on", "off", "status", "now"],
+        help="on/off = save the toggle; status = show it; now = check once")
+
     doctor_p.add_argument("--check-updates", action="store_true",
                           help="Also check PyPI for a newer version")
     doctor_p.add_argument("--scan-locks", action="store_true",
@@ -3817,6 +3833,8 @@ def main():
     # exception, and it prints nothing when it knows nothing.
     try:
         commands[args.command](args)
+        from .update_check import maybe_notify
+        maybe_notify(args.command)
     except Exception as exc:
         try:
             import traceback as _tb
