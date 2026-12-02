@@ -10,6 +10,25 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ---
 
+## [Unreleased] — "Chartered Fish"
+
+<img src="docs/assets/chartered_fish.png" alt="Chartered Fish: a sea captain holding up a fish" width="220">
+
+### Added
+
+- **Chartered fish.** A school member can carry a charter — `<member>/charter.json`, `{"about": "...", "terms": [...]}` —
+  a base list of what it is about. A chartered member eats only text that touches its charter; the rest slides past
+  (the central fish still keeps everything). Text that touches most charters at once (boilerplate, ritual text) is
+  skipped by every chartered member (`School(broad_share=0.40)`, applies with 3+ chartered members). Charters are
+  read on every eat, so editing one changes what the fish takes next. `refeed` honours the charter. A member with no
+  charter behaves exactly as before.
+
+### Fixed
+
+- **The school docstring promised a filter that did not exist.** It said "coupling math decides what sticks", but
+  `member.eat()` always added the text, so a topic fish fed from a busy stream filled with off-topic text (one real
+  topic fish measured at 97% off-topic). Charters are the filter it described.
+
 ## [2.5.1] - 2026-11-30
 
 ### Fixed

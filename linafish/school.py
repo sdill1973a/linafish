@@ -8,8 +8,19 @@ Design principle: information is power, let the mind decide.
 The central fish is the mouth — everything enters there.
 Each member fish has its own vocabulary, d, gamma, centroid
 settings. When the school eats, every member is offered the
-same text. Coupling math decides what sticks. What doesn't
-couple slides past as an uncoupled observation.
+same text.
+
+CHARTERED FISH. A member may carry a charter — `<member>/charter.json`,
+{"about": "...", "terms": [...]} — a base list of what it is ABOUT. A
+chartered member eats only text that touches its charter; the rest
+slides past (counted, not lost: the central fish still has it). Text
+that touches most charters at once is about nothing in particular
+(boilerplate, ritual text) and is skipped by every chartered member.
+A member with no charter eats everything, as before. Charters are
+meant to change over time — edit the file; the next eat reads it.
+(Before charters, this docstring said "coupling math decides what
+sticks" — but member.eat() always added the text, so a topic fish fed
+from a busy stream filled with off-topic text.)
 
 The central crystal log keeps everything. When a member's
 perspective evolves (new formations, shifted vocabulary),
@@ -37,6 +48,23 @@ from typing import Dict, List, Optional
 from .engine import FishEngine
 
 
+def load_charter(member_dir: Path) -> Optional[List[str]]:
+    """Terms from <member_dir>/charter.json, lowercased; None when absent, unreadable or empty."""
+    try:
+        c = json.loads((Path(member_dir) / "charter.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    terms = [str(s).strip().lower() for s in c.get("terms", []) if str(s).strip()]
+    return terms or None
+
+
+def touches(terms: List[str], text: str) -> bool:
+    """True if text names any charter term — whole word for plain words, substring for phrases and symbols."""
+    low = (text or "").lower()
+    words = set(re.findall(r"[a-z0-9'\-\.]+", low))
+    return any((s in words) if re.fullmatch(r"[a-z0-9'\-]+", s) else (s in low) for s in terms)
+
+
 DEFAULT_MANIFEST = {
     # "central" is derived from the state-dir basename when the
     # manifest doesn't explicitly name it.
@@ -53,7 +81,8 @@ class School:
                  central_state_dir: Optional[Path] = None,
                  git_autocommit: bool = False,
                  dedupe: bool = False,
-                 commit_every_n_eats: int = 100):
+                 commit_every_n_eats: int = 100,
+                 broad_share: float = 0.40):
         """Load or create a school.
 
         Args:
@@ -72,7 +101,11 @@ class School:
                           re-eat protection the single-fish path gets.
             central_state_dir: Where the central fish lives. Defaults to
                               ~/.linafish/ (the standard fish location)
+            broad_share: text touching MORE than this share of the members'
+                          charters is skipped by every chartered member (needs >= 3
+                          chartered members to apply).
         """
+        self.broad_share = broad_share
         self.state_dir = (state_dir or Path.home() / ".linafish" / "school").resolve()
         self.state_dir.mkdir(parents=True, exist_ok=True)
         # Commit policy for EVERY engine this school builds (linafish#76 review,
@@ -118,6 +151,15 @@ class School:
             commit_every_n_eats=commit_every_n_eats,
                 dedupe=dedupe,
             )
+
+    def charters(self) -> Dict[str, List[str]]:
+        """member -> charter terms, read fresh each call so an edited charter takes effect on the next eat."""
+        out = {}
+        for name in self.members:
+            terms = load_charter(self.state_dir / name)
+            if terms:
+                out[name] = terms
+        return out
 
     def save_manifest(self):
         """Write manifest to disk."""
@@ -167,9 +209,17 @@ class School:
         # Central fish eats first — the permanent record
         central_result = self.central.eat(text, source=source)
 
-        # Each member gets offered the same text
+        # Each member gets offered the same text; a chartered member keeps only what touches its charter
+        charters = self.charters()
+        broad = (len(charters) >= 3 and
+                 sum(touches(v, text) for v in charters.values()) > self.broad_share * len(charters))
         member_results = {}
         for name, engine in self.members.items():
+            terms = charters.get(name)
+            if terms and (broad or not touches(terms, text)):
+                member_results[name] = {"crystals_added": 0,
+                                        "skipped": "broad" if broad else "off-charter"}
+                continue
             try:
                 result = engine.eat(text, source=source)
                 member_results[name] = result
@@ -274,7 +324,8 @@ class School:
                 try:
                     d = json.loads(line)
                     text = d.get("text", "")
-                    if text and len(text.strip()) > 10:
+                    terms = load_charter(member_dir)
+                    if text and len(text.strip()) > 10 and (not terms or touches(terms, text)):
                         source = d.get("source", "refeed")
                         engine.eat(text, source=f"refeed:{source}")
                         fed += 1
