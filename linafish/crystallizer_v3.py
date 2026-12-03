@@ -1236,7 +1236,10 @@ class MIVectorizer:
         self.basis_slim = data.get('basis_slim')
         self.token_counts = Counter(data.get('token_counts', {}))
         self.pair_counts = Counter({
-            tuple(k.split('|')): v
+            # sys.intern: every pair otherwise carries its own copies of both token strings.
+            # Measured 2026-12-03 on a 6.2M-pair fish: 1,247 MB -> 696 MB, Counter identical
+            # (Ollie's tracemalloc found this line the top allocation on her served fish).
+            tuple(sys.intern(t) for t in k.split('|')): v
             for k, v in data.get('pair_counts', {}).items()
         })
         self.doc_count = data.get('doc_count', 0)
