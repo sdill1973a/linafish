@@ -10,6 +10,59 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ---
 
+## [2.5.2] - 2026-12-03 — "Chartered Fish"
+
+<img src="docs/assets/chartered_fish.png" alt="Chartered Fish: a sea captain holding up a fish" width="220">
+
+### Added
+
+- **Update check you can toggle — OFF by default.** `linafish updates on|off|status|now`. When on, linafish looks at
+  PyPI at most once a day after a command, times out in 2 s, and prints one line to a terminal only when a strictly
+  newer release exists. Never in pipes, servers or service logs. `LINAFISH_UPDATE_CHECK=1/0` overrides the saved
+  setting. Settings live in `~/.config/linafish/`, never in a fish's state dir.
+
+### Fixed
+
+- `doctor --check-updates` told a build AHEAD of PyPI to "update" (a downgrade): it compared versions as text. It now
+  compares them as versions and says when you are ahead.
+
+### Added (Chartered Fish)
+
+- **Chartered fish.** A school member can carry a charter — `<member>/charter.json`, `{"about": "...", "terms": [...]}` —
+  a base list of what it is about. A chartered member eats only text that touches its charter; the rest slides past
+  (the central fish still keeps everything). Text that touches most charters at once (boilerplate, ritual text) is
+  skipped by every chartered member (`School(broad_share=0.40)`, applies with 3+ chartered members). Charters are
+  read on every eat, so editing one changes what the fish takes next. `refeed` honours the charter. A member with no
+  charter behaves exactly as before.
+
+### Fixed
+
+- **The school docstring promised a filter that did not exist.** It said "coupling math decides what sticks", but
+  `member.eat()` always added the text, so a topic fish fed from a busy stream filled with off-topic text (one real
+  topic fish measured at 97% off-topic). Charters are the filter it described.
+
+### Fixed (memory)
+
+- **2.5.x could need double the memory of 2.4.2 on a big fish.** 2.5.1 loaded the full basis and the full learner,
+  then slimmed the basis, so the peak held two full pair tables and the freed memory often stayed with the process.
+  On a 15.1M-pair fish 2.5.1 measured about twice 2.4.2's private memory. The basis is now slimmed AS it loads (same
+  conditions as before: frozen, a vocabulary, no basis/state mismatch, `LINAFISH_SLIM_BASIS` not `0`), and one parse
+  of the file feeds both the basis and the learner. Same fish: 3.40 GB vs 2.4.2's 4.24 GB, peak 4.38 vs 5.51 GB.
+  Vectors bit-identical to 2.4.2.
+- **Pair tables hold one copy of each word.** Token strings in pair keys are interned at load. A 6.2M-pair table went
+  from 1,247 MB to 696 MB with an identical result.
+- **Tests no longer touch your `~/.linafish`.** A bare `UniversalFish()` in the suite defaulted to the developer's own
+  fish directory and wrote test data into it. Every test now runs with a throwaway home.
+
+### Known (from the cold review, accepted for this release)
+
+- Charter terms match whole words; a term with punctuation (`e.g.`) matches as a substring.
+- The broad-text skip applies when text touches MORE than 40% of chartered members (2 of 3 counts). `School(broad_share=...)`.
+- `refeed` applies each member's charter but not the broad-text skip, so a refeed can feed a member text a live eat skipped.
+- Interned pair tokens live for the life of the process; a server that swaps many large fish keeps their words.
+- The learner is still loaded whole when the basis is slimmed at load, on purpose: vocabulary election and grounding
+  need every pair, and slimming it would drop rare pairs (names, dates) with no warning.
+
 ## [2.5.1] - 2026-11-30
 
 ### Fixed

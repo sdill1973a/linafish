@@ -1205,8 +1205,14 @@ class MIVectorizer:
         }
         _atomic_write_json(path, data)
 
-    def load(self, path: str):
+    def load(self, path: str, keep=None, data=None):
         """Load persisted vectorizer state.
+
+        ``keep`` (2.5.2): build the pair table already slimmed to pairs touching ``keep`` -
+        the same table ``slim_to(keep)`` leaves, without first holding the full one. A basis
+        slimmed after a full load had peaked at two full tables (basis + learner) and the
+        freed memory was not returned to the OS: anchor-writing measured 3.5 -> 7.0 GB
+        private on 2.5.1. ``data`` = the already-parsed file, so one parse feeds both.
 
         Best-effort recovery: a missing file, an unreadable file, a
         malformed JSON payload, or a non-object payload all leave the
@@ -1215,11 +1221,12 @@ class MIVectorizer:
         warning level; it is never fatal to FishEngine initialization.
         """
         import json, os, logging
-        if not os.path.exists(path):
+        if data is None and not os.path.exists(path):
             return
         try:
-            with open(path) as f:
-                data = json.load(f)
+            if data is None:
+                with open(path) as f:
+                    data = json.load(f)
         except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             logging.getLogger(__name__).warning(
                 "MIVectorizer.load: could not parse %s (%s); starting empty",
@@ -1235,10 +1242,19 @@ class MIVectorizer:
         self.basis_epoch = data.get('basis_epoch')
         self.basis_slim = data.get('basis_slim')
         self.token_counts = Counter(data.get('token_counts', {}))
-        self.pair_counts = Counter({
-            tuple(k.split('|')): v
-            for k, v in data.get('pair_counts', {}).items()
-        })
+        # sys.intern: every pair otherwise carries its own copies of both token strings.
+        # Measured 2026-12-03 on a 6.2M-pair fish: 1,247 MB -> 696 MB, Counter identical
+        # (tracemalloc on a served fish found this line the top allocation).
+        raw_pairs = data.get('pair_counts', {})
+        all_pairs, all_mass = len(raw_pairs), 0
+        pc = Counter()
+        for k, v in raw_pairs.items():
+            all_mass += v
+            parts = k.split('|')
+            if keep is not None and parts[0] not in keep and (len(parts) < 2 or parts[1] not in keep):
+                continue
+            pc[tuple(sys.intern(t) for t in parts)] = v
+        self.pair_counts = pc
         self.doc_count = data.get('doc_count', 0)
         self.token_doc_counts = Counter(data.get('token_doc_counts', {}))
         self.token_last_doc = data.get('token_last_doc', {})
@@ -1261,6 +1277,12 @@ class MIVectorizer:
         self.pair_mass_true_total = max(
             data.get('pair_mass_true_total', 0) or 0,
             sum(self.pair_counts.values()))
+        if keep is not None:
+            # exactly what slim_to pins: the mass and count of the FULL table, so mi()'s
+            # denominator does not shrink with the slim.
+            self.pair_mass_true_total = max(self.pair_mass_true_total, all_mass)
+            self.pair_counts_true_total = max(self.pair_counts_true_total, all_pairs)
+            self.basis_slim = sorted(keep)
 
         # Say what was loaded when the file records its own incompleteness,
         # reporting against the RECOVERED total where one is known — a fish
@@ -1855,14 +1877,36 @@ class UniversalFish:
         FishEngine construction never crashes on a corrupt state file.
         The next ``_save_state`` rewrites clean files.
         """
-        self.vectorizer.load(self.vectorizer_path)
+        # 2.5.2: parse the basis once and slim it AS it loads (same conditions as the
+        # in-memory _slim_basis below: frozen, a vocab, no basis/state mismatch).
+        import json as _json
+        def _read(path):
+            try:
+                with open(path) as f:
+                    d = _json.load(f)
+                return d if isinstance(d, dict) else None
+            except (OSError, ValueError, UnicodeDecodeError):
+                return None
+        _st = _read(self.fish_state_path) if os.path.exists(self.fish_state_path) else None
+        _data = _read(self.vectorizer_path) if os.path.exists(self.vectorizer_path) else None
+        _keep = None
+        if (_st and _data and _st.get('frozen') and _st.get('vocab') and not _data.get('basis_slim')
+                and os.environ.get("LINAFISH_SLIM_BASIS", "1").strip() != "0"):
+            _be, _vs = _data.get('basis_epoch'), _st.get('vectors_stale')
+            _mm = (_be is not None and _be != _st.get('epoch', 0) and not _vs) or \
+                (isinstance(_vs, dict) and _vs.get('reason') == 'basis/state mismatch')
+            if not _mm:
+                _keep = set(_st['vocab'])
+        self.vectorizer.load(self.vectorizer_path, keep=_keep, data=_data)
         # The learner. No live file on disk = a fish from before 2.5 (or one never adopted):
         # its stored stats ARE its basis and are not stale - the learner starts as a copy
         # (O(file), never a re-feed of the corpus).
         if os.path.exists(self.live_vectorizer_path):
+            del _data
             self.live_vectorizer.load(self.live_vectorizer_path)
         else:
-            self.live_vectorizer.load(self.vectorizer_path)
+            self.live_vectorizer.load(self.vectorizer_path, data=_data)
+            del _data
             if getattr(self.live_vectorizer, 'basis_slim', None):
                 import logging
                 logging.getLogger(__name__).warning(
