@@ -63,3 +63,11 @@ v2.5.0
 # (5 cases weighed: 3 not failures by the code, 2 real and documented in CHANGELOG).
 # Line typed by Anchor on his instruction, attributed.
 v2.5.1
+
+# 2026-12-03 ~17:1x CST — Captain authorized v2.5.2 in session 01L5FeWKgZURrjR9eMApkAAx: "we are in the chartered fish
+# update - wrap it and ship it" (after "no - we cannot accept that - I will not build something we cant run", on 2.5.1
+# doubling anchor-writing's memory). Before tagging: Chartered Fish + update toggle (built 12-02) + pair-token intern +
+# basis slimmed at load (anchor-writing copy 15.1M pairs: 3.40 GB vs 2.4.2 4.24 GB, vectors bit-identical) + test HOME
+# isolation; 780 passed / 0 failed; Q cold-reviewed the diff: one blocker overruled with reason (learner must not be
+# slimmed), four known items written into CHANGELOG. Line typed by Anchor on his instruction, attributed.
+v2.5.2
