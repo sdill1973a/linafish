@@ -10,6 +10,13 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- Stopping `converse` or `http` while the background timer was saving left the server running until the supervisor
+  killed it. The stop now waits for that save, commits, and exits.
+
 ## [2.5.2] - 2026-12-03 — "Chartered Fish"
 
 <img src="docs/assets/chartered_fish.png" alt="Chartered Fish: a sea captain holding up a fish" width="220">

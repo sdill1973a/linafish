@@ -331,6 +331,10 @@ class FishEngine:
         # write completes — so git only ever sees a well-formed state.
         self._save_in_progress = False
         self._shutdown_pending = False
+        # Which thread is saving, and whether a worker's save failed during a
+        # shutdown: finish_shutdown() needs both (see its docstring).
+        self._save_thread: Optional[int] = None
+        self._shutdown_save_failed = False
         # dedupe: when True, crystallize_text hashes incoming text and
         # short-circuits if the same text has already been crystallized
         # this session (or was present on disk at load time). Off by
@@ -1251,6 +1255,35 @@ class FishEngine:
         """
         self._git_commit(message)
 
+    def finish_shutdown(self, message: str) -> None:
+        """End a daemon from its signal handler (main thread): save, commit, exit.
+
+        Two cases when a save is already running:
+          - on THIS thread (the signal interrupted it): return, and let that
+            save's finally-block commit and exit. Waiting would deadlock.
+          - on a WORKER (flush timer, request, maintenance): wait for it here.
+            Until 2026-12 this case was deferred too, and the worker's
+            sys.exit() ended only the worker, so the server ran on until the
+            supervisor killed it.
+        A worker save that failed leaves a torn tree: exit 1, commit nothing.
+        """
+        self._shutdown_pending = True
+        if self._save_in_progress and self._save_thread == threading.get_ident():
+            return
+        with self._eat_lock:
+            while self._save_in_progress:      # a save made without the writer lock
+                time.sleep(0.05)
+            if self._shutdown_save_failed:
+                print("save failed during shutdown — skipping commit to avoid "
+                      "torn-state capture", file=sys.stderr)
+                sys.exit(1)
+            try:
+                self.flush()
+                self.flush_commit(message)
+            except Exception as e:
+                print(f"flush_commit failed on shutdown: {e}", file=sys.stderr)
+            sys.exit(0)
+
     def flush(self, commit: Optional[bool] = None) -> bool:
         """Force the deferred full save (eat-latency fix, runbook
         fish_engine_eat_latency_root_fix_2026-06-20).
@@ -2074,6 +2107,7 @@ class FishEngine:
         but stderr carries the warning, and systemd/supervisord sees a
         non-zero exit so the failure surfaces upstream.
         """
+        self._save_thread = threading.get_ident()
         self._save_in_progress = True
         success = False
         try:
@@ -2081,8 +2115,13 @@ class FishEngine:
             success = True
             return result
         finally:
+            on_main = threading.current_thread() is threading.main_thread()
+            if self._shutdown_pending and not on_main and not success:
+                self._shutdown_save_failed = True   # set before the guard clears
             self._save_in_progress = False
-            if self._shutdown_pending:
+            # Only the main thread can end the process: sys.exit() on a worker
+            # ends the worker. There, finish_shutdown() is waiting for us.
+            if self._shutdown_pending and on_main:
                 if success:
                     # In-flight save completed cleanly. Commit trailing
                     # eats that the periodic-N policy hadn't captured.
