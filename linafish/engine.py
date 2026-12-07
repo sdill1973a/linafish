@@ -1366,6 +1366,43 @@ class FishEngine:
         scores.sort(key=lambda x: x[0], reverse=True)
         return scores[:top]
 
+    # A crystal must hold at least this share of the theme's word weight.
+    MEDITATE_MIN_SHARE = 0.5
+
+    def _attested_crystals(self, theme: str, min_gamma: float = 0.0):
+        """Crystals that hold the theme's content words, best first, over the sparse key.
+
+        Returns ([(gamma, crystal, shared_words)], theme_words). A word weighs its idf in this
+        fish, and a word the fish has never seen weighs the most, so a theme made of unknown words
+        surfaces nothing. This is word evidence: a theme said in other words comes back empty.
+        """
+        import math
+        from .grounding import STOPWORDS
+
+        idx = self._sparse_index()
+        words = [w for w in dict.fromkeys(idx.tokenize(theme or ""))
+                 if len(w) > 2 and w not in STOPWORDS]
+        if not words or not idx.n_docs:
+            return [], words
+        unseen = math.log(1.0 + (idx.n_docs + 0.5) / 0.5)
+        weight = {w: idx.idf(w) if w in idx else unseen for w in words}
+        total = sum(weight.values())
+        holds: Dict[int, list] = {}
+        for w in words:
+            for i in idx._postings(w)[0]:
+                holds.setdefault(i, []).append(w)
+        gammas = {id(c): g for g, c in self._pivot_crystals(
+            theme, top=idx.n_docs, min_gamma=min_gamma)}
+        out = []
+        for i, _score in idx.score(" ".join(words), top=0):
+            c = self.fish.crystals[i]
+            if sum(weight[w] for w in holds[i]) / total < self.MEDITATE_MIN_SHARE:
+                continue
+            if min_gamma > 0 and id(c) not in gammas:
+                continue
+            out.append((gammas.get(id(c), 0.0), c, holds[i]))
+        return out, words
+
     def recall_episodic(self, text: str, k: int = 5,
                         max_before: int = 5, max_after: int = 5,
                         time_horizon_sec: int = 86400,
@@ -1537,8 +1574,13 @@ class FishEngine:
         # --- surface: pivots by semantic gamma (reuse the recall core) ---
         # Pull a wider candidate set so time/dormancy filtering still has
         # `top` to show.
-        candidates = self._pivot_crystals(theme, top=max(top * 4, top),
-                                          min_gamma=min_gamma)
+        # Gamma alone always returns something, and for a plain sentence it
+        # returns the same few average pages (2026-12-07: a truck oil change
+        # surfaced the same felt-state page as a real question). So a crystal
+        # must HOLD the theme's content words, ranked by the sparse key; gamma is
+        # reported, not trusted.
+        candidates, words = self._attested_crystals(theme, min_gamma=min_gamma)
+        result["theme_words"] = words
 
         def _age_days(c):
             ts = episodic._parse_ts(episodic._crystal_ts(c))
@@ -1547,21 +1589,27 @@ class FishEngine:
             return max(0.0, (now - ts).total_seconds() / 86400.0)
 
         surfaced = []
-        for g, c in candidates:
+        seen_text = set()
+        for g, c, shared in candidates:
             age = _age_days(c)
             if dormancy:
                 if age is None or age < dormancy_threshold_days:
                     continue
-                why = f"quiet {int(age)}d, matches theme (gamma={g:.3f})"
+                why = f"quiet {int(age)}d, matches theme"
             elif time_window_days is not None:
                 if age is None or age > time_window_days:
                     continue
-                why = f"within {int(time_window_days)}d, matches theme (gamma={g:.3f})"
+                why = f"within {int(time_window_days)}d, matches theme"
             else:
-                why = f"matches theme (gamma={g:.3f})"
+                why = f"matches theme"
+            why += " · shares: " + ", ".join(shared)
             text = (getattr(c, "text", "") or "").strip()
+            if text[:300] in seen_text:   # the same page eaten twice is one page
+                continue
+            seen_text.add(text[:300])
             surfaced.append({
                 "id": c.id,
+                "shared": shared,
                 "source": getattr(c, "source", ""),
                 "text": text[:300],
                 "gamma": round(g, 4),

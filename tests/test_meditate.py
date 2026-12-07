@@ -129,3 +129,31 @@ def test_meditate_empty_theme_or_fish(tmp_path):
     # Empty fish — no crash, empty surfaced.
     out = e.meditate("anything", depth="balanced")
     assert out["surfaced"] == []
+
+
+def test_meditate_says_nothing_when_the_fish_holds_nothing(tmp_path):
+    e = _engine(tmp_path)
+    _seed_dated_corpus(e)
+    for theme in ("orchid pollination by euglossine bees", "what should I be doing", "", "the third harpsichord sonata"):
+        assert e.meditate(theme, depth="fast")["surfaced"] == [], theme
+
+
+def test_meditate_gives_different_pages_for_different_themes(tmp_path):
+    e = _engine(tmp_path)
+    for v in DOCS.values():
+        e.eat(v)
+    fair = e.meditate("a corndog at the county fair", depth="fast", top=1)["surfaced"][0]
+    road = e.meditate("fog on the river road", depth="fast", top=1)["surfaced"][0]
+    assert "corndog" in fair["text"] and "river road" in road["text"]
+    assert "corndog" in fair["shared"] and "shares:" in fair["why"]
+
+
+def test_meditate_does_not_depend_on_the_stored_vectors(tmp_path):
+    """Vectors go stale on a grown fish; the words do not."""
+    e = _engine(tmp_path)
+    for v in DOCS.values():
+        e.eat(v)
+    for c in e.fish.crystals:
+        c.mi_vector = []
+        c.resonance = []
+    assert "river road" in e.meditate("fog on the river road", depth="fast", top=1)["surfaced"][0]["text"]
