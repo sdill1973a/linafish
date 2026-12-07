@@ -258,6 +258,81 @@ def cmd_heart(args):
     return 0
 
 
+def _desk_print(text):
+    """Titles come from anywhere; a console that cannot show a character must not lose the line."""
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        enc = sys.stdout.encoding or "ascii"
+        print(text.encode(enc, "replace").decode(enc))
+
+
+def cmd_desk(args):
+    """The desk: what is waiting on this reader. Sources put pointers on it; the reader gets a tap.
+
+        linafish desk                                  # the list
+        linafish desk tap                              # the per-turn block, for a hook; changes nothing
+        linafish desk put backup "backup failed" --address /var/log/backup.log --key nightly
+        linafish desk ended backup nightly             # the source says it is over
+        linafish desk open 12
+        linafish desk close 12 "restarted the job"     # or: dismiss 12 "expected, maintenance window"
+        linafish desk report                           # is the desk itself well?
+    """
+    from .desk import Desk, DeskError
+    d = Desk(Path(args.state_dir) if args.state_dir else Path.home() / ".linafish",
+             config_path=Path(args.config) if args.config else None)
+    a, w = args.action, args.words
+
+    def need(n, usage):
+        if len(w) != n:
+            raise DeskError(f"usage: linafish desk {usage}")
+
+    def number(x):
+        try:
+            return int(str(x).lstrip("#"))
+        except ValueError:
+            raise DeskError(f"not an item number: {x}") from None
+
+    try:
+        if a == "tap":
+            out = d.tap(args.reader)
+            if out:
+                _desk_print(out)
+        elif a == "list":
+            d.register()
+            rows = d.waiting(args.reader)
+            for r in rows:
+                _desk_print(f"#{r['id']} {r['class']:7} {r['source']}: {r['title']}"
+                            + (f" (x{r['seen']})" if r["seen"] > 1 else "") + (" [opened]" if r["opened"] else "")
+                            + (f" [raised by {r['raised_by']}: {r['raised_why']}]" if r["raised_by"] else "")
+                            + (f"\n     {r['address']}" if r["address"] else ""))
+            if not rows:
+                print("Nothing waiting.")
+        elif a == "put":
+            need(2, 'put <source> "<title>" [--address A] [--key K] [--text T]')
+            i = d.put(w[0], w[1], address=args.address, key=args.key, text=args.text)
+            if i is None:
+                raise DeskError(f"{w[0]} is not registered in {d.config}; refused")
+            print(f"#{i}")
+        elif a == "ended":
+            need(2, "ended <source> <key>")
+            print("ended" if d.ended(w[0], w[1]) else "nothing open under that key")
+        elif a == "open":
+            need(1, "open <number>")
+            r = d.open(number(w[0]), args.reader)
+            _desk_print(f"#{r['id']} {r['class']} {r['source']}: {r['title']}\n{r['address']}")
+        elif a in ("close", "dismiss"):
+            need(2, f'{a} <number> "<what was done, or why nothing is needed>"')
+            d.close(number(w[0]), w[1], args.reader, how="done" if a == "close" else "dismissed")
+            print(f"#{number(w[0])} closed")
+        elif a == "report":
+            _desk_print("\n".join(d.report(args.reader)) or "The desk is well.")
+    except Exception as e:  # noqa: BLE001 - say it and exit non-zero; a desk must not fail quietly
+        print(f"desk: {e}", file=sys.stderr)
+        return sys.exit(1)
+    return 0
+
+
 def cmd_vizmem(args):
     """The visuospatial sketchpad — LiNafish 2.0, Part II.
 
@@ -3209,6 +3284,7 @@ _COMMAND_TABLE = {
     "eat": cmd_eat,
     "taste": cmd_taste,
     "heart": cmd_heart,
+    "desk": cmd_desk,
     "vizmem": cmd_vizmem,
     "recall": cmd_recall,
     "status": cmd_status,
@@ -3537,6 +3613,17 @@ def main():
                          help="Where the family lives (default: ~/.linafish/)")
     heart_p.add_argument("--config", type=_user_path,
                          help="heart.toml path (default: <state-dir>/heart.toml)")
+
+    desk_p = sub.add_parser("desk", help="What is waiting on this reader: sources put pointers here, the reader gets a tap")
+    desk_p.add_argument("action", nargs="?", default="list",
+                        choices=["list", "tap", "put", "ended", "open", "close", "dismiss", "report"])
+    desk_p.add_argument("words", nargs="*", help="See docs/the-desk-seed.md")
+    desk_p.add_argument("--reader", default="main", help="Whose desk (default: main). A helper session uses its own name")
+    desk_p.add_argument("--address", default="", help="put: where the original is")
+    desk_p.add_argument("--key", help="put: names the thing itself, so a repeat updates the item")
+    desk_p.add_argument("--text", default="", help="put: full text for the rules to read; not stored")
+    desk_p.add_argument("--state-dir", type=_user_path, help="Where the desk lives (default: ~/.linafish/)")
+    desk_p.add_argument("--config", type=_user_path, help="desk.toml path (default: <state-dir>/desk.toml)")
 
     vizmem_p = sub.add_parser(
         "vizmem",

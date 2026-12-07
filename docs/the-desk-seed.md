@@ -1,6 +1,6 @@
 # exp/the-desk — a clear thinkspace: the fish holds what wants attention, the reader gets a tap (seed)
 
-*2026-12-07. A design and one small trial. Not built.*
+*2026-12-07. A design, one small trial, and a first core (`linafish/desk.py`, `linafish desk`). Not released.*
 
 ## The problem
 
@@ -82,3 +82,17 @@ Fresh alerts, labelled first by two people. Compare rules only, model only, and 
 - **Miss:** any one of those. If rules only does as well as the floor-plus-model, ship rules only.
 - **Then the one that matters:** with the tap, does the reader open and act on more of what it should than with full text?
   I found no published measurement of this.
+
+## Changed after an outside review (same day)
+
+- **Not built on `/msg`.** That path trusts a self-declared sender, eats every message as memory, counts after its limit, and
+  keeps one `read` flag per message. The core is its own local SQLite file: no server, no network door, nothing eaten.
+- **Not inside `beat()`.** The heart skips short prompts and is silent on error, both right for memories and wrong here. The tap
+  is a sibling, called by the same hook.
+- **"Only raise" needs a brake,** or everything drifts to `now`. A model may raise an item to `look`; reaching `now` takes a
+  source registered with `raise_to = "now"`, and is rationed per source per day. `report` names a source that is mostly `now`.
+- **Repeats need a key.** `(source, key)` is one item. It returns if it ended and came back, or got worse after being closed.
+- **The test above was lopsided.** Floor-plus-raise can never lose to rules on recall, so it also needs a precision bar: at
+  least half of what is called `now` must truly be `now`.
+
+Still open: the sorter plug-in, the end-of-turn block, `linafish check` calling `report`, and the reader measurement.
