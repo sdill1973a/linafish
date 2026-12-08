@@ -16,6 +16,9 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 - Stopping `converse` or `http` while the background timer was saving left the server running until the supervisor
   killed it. The stop now waits for that save, commits, and exits.
+- A slow `git add` that ran out of time was killed and left `.git/index.lock` behind, so every later history commit in that
+  fish failed until the lock was deleted. Git now gets time to clean up before it is killed, and `add` and `commit` get 30s
+  each instead of 10s. On Windows only the longer limit applies.
 
 ## [2.5.2] - 2026-12-03 — "Chartered Fish"
 
