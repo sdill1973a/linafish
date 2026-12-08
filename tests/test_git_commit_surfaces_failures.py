@@ -152,7 +152,7 @@ def test_commit_never_raises_when_git_is_missing(monkeypatch):
         def boom(*a, **kw):
             raise FileNotFoundError("git")
 
-        monkeypatch.setattr(subprocess, "run", boom)
+        monkeypatch.setattr(subprocess, "Popen", boom)
         assert _engine(state)._git_commit("no git here") is False
 
 
