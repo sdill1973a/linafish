@@ -1102,6 +1102,11 @@ class FishEngine:
     _git_warned: set = set()
     _degraded_warned: set = set()
 
+    # Seconds for `git add` / `git commit`. Hashing a large fish on a busy disk
+    # can pass the 10s default. Add plus commit must still fit inside a
+    # supervisor's stop window (systemd's default is 90s).
+    _GIT_WRITE_TIMEOUT = 30
+
     def _git_commit(self, message: str = "Fish updated") -> bool:
         """Commit current state to git. Returns True iff a commit was made.
 
@@ -1116,13 +1121,14 @@ class FishEngine:
         "Nothing to commit" is not a failure — an idle fish is the common
         case and stays silent.
         """
-        rc, _, err = self._git_run("add", "-A")
+        rc, _, err = self._git_run("add", "-A", timeout=self._GIT_WRITE_TIMEOUT)
         if rc != 0:
             self._git_warn("add", err)
             return False
 
         rc, out, err = self._git_run(
             "commit", "-m", message, "--allow-empty-message",
+            timeout=self._GIT_WRITE_TIMEOUT,
         )
         if rc == 0:
             return True
@@ -1141,6 +1147,7 @@ class FishEngine:
             self._git_run("config", "user.email", "fish@localhost")
             rc, out, err = self._git_run(
                 "commit", "-m", message, "--allow-empty-message",
+                timeout=self._GIT_WRITE_TIMEOUT,
             )
             if rc == 0:
                 return True
@@ -1219,17 +1226,30 @@ class FishEngine:
         Forces utf-8 decoding with errors='replace' — Windows default is cp1252,
         which crashes on git output containing bytes outside that codepage (common
         in fish.md crystal text). Also guards against None stdout/stderr.
+
+        On timeout git gets SIGTERM and a few seconds before SIGKILL.
+        subprocess.run() goes straight to SIGKILL, and a killed `git add`
+        leaves .git/index.lock behind, which fails every later commit.
         """
         try:
-            r = subprocess.run(
+            with subprocess.Popen(
                 ["git"] + list(args), cwd=str(self.state_dir),
-                capture_output=True, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 encoding="utf-8", errors="replace",
-                timeout=kwargs.get("timeout", 10),
-            )
-            out = r.stdout.strip() if r.stdout else ""
-            err = r.stderr.strip() if r.stderr else ""
-            return r.returncode, out, err
+            ) as proc:
+                try:
+                    out, err = proc.communicate(
+                        timeout=kwargs.get("timeout", 10))
+                except BaseException:
+                    # wait(), not communicate(): a grandchild (filter, hook)
+                    # can hold the pipes open after git itself has gone.
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                    raise
+            return proc.returncode, (out or "").strip(), (err or "").strip()
         except FileNotFoundError:
             return -1, "", "git not available"
         except subprocess.TimeoutExpired:
