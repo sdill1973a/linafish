@@ -3795,11 +3795,25 @@ class FishEngine:
         # "net"; a trailing sentence mark still comes off ("c++." is "c++").
         _LEAD = "\"'([{<*_`~\u2018\u201c\u2014\u2013"
         _TRAIL = ".,;:!?\"')]}>*_`~\u2019\u201d\u2026\u2014\u2013"
-        # Each token is kept both raw and trimmed, so a query term typed with its own punctuation
+        # Only a document that holds some query term anywhere is cut into tokens, and only its counts
+        # are kept: (length, {term: count}). Cutting and holding every document on every call cost
+        # seconds and hundreds of MB on a 20,000-crystal fish (outside review, 2.5.3).
+        # Each token is matched both raw and trimmed, so a query term typed with its own punctuation
         # still matches a token that is exactly that.
-        doc_words = [[(w, w.lstrip(_LEAD).rstrip(_TRAIL)) for w in text.split()] for _, text in doc_texts]
-        def _tf(words, term):
-            return sum(1 for raw, bare in words if raw == term or bare == term)
+        term_set = set(terms)
+        def _counts(text):
+            if not any(t in text for t in term_set):
+                return None
+            raw_tokens = text.split()
+            tf = {}
+            for w in raw_tokens:
+                bare = w.lstrip(_LEAD).rstrip(_TRAIL)
+                if w in term_set:
+                    tf[w] = tf.get(w, 0) + 1
+                if bare != w and bare in term_set:
+                    tf[bare] = tf.get(bare, 0) + 1
+            return len(raw_tokens), tf
+        doc_counts = [_counts(text) for _, text in doc_texts]
 
         # IDF for each query term. Document frequency counts documents that hold the term as a WORD,
         # the same way term frequency does below. Counting by substring made "byte" look common
@@ -3807,14 +3821,16 @@ class FishEngine:
         # words has df 0 and tf 0 everywhere: it adds nothing to any score.)
         idf = {}
         for term in terms:
-            df = sum(1 for words in doc_words if _tf(words, term))
+            df = sum(1 for dc in doc_counts if dc is not None and dc[1].get(term))
             # BM25 IDF with smoothing
             idf[term] = math.log((n_docs - df + 0.5) / (df + 0.5) + 1.0)
 
         # Score each crystal
         hits = []
-        for (c, text_lower), words in zip(doc_texts, doc_words):
-            dl = len(words)
+        for (c, text_lower), dc in zip(doc_texts, doc_counts):
+            if dc is None:
+                continue
+            dl, tfs = dc
             score = 0.0
             term_hits = 0
 
@@ -3824,7 +3840,7 @@ class FishEngine:
                 if term not in text_lower:
                     continue
                 term_hits += 1
-                tf = _tf(words, term)
+                tf = tfs.get(term, 0)
                 # BM25 formula
                 numerator = tf * (k1 + 1)
                 denominator = tf + k1 * (1 - b + b * dl / max(avg_dl, 1))
