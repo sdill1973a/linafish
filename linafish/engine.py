@@ -3788,31 +3788,44 @@ class FishEngine:
         n_docs = len(doc_texts)
         avg_dl = sum(len(t.split()) for _, t in doc_texts) / max(n_docs, 1)
 
-        # IDF for each query term
+        # One cut for both counts: split on whitespace, strip edge punctuation. Tokens from split()
+        # keep their punctuation ("garfunkel,"), and a bare words.count(term) scored 0 for a term the
+        # substring test had just found.
+        import string
+        _EDGE_PUNCT = string.punctuation + "\u2018\u2019\u201c\u201d\u2014\u2013\u2026"
+        # Each token is kept both raw and stripped, so a query term that itself ends in punctuation
+        # ("c++") still matches its raw token.
+        doc_words = [[(w, w.strip(_EDGE_PUNCT)) for w in text.split()] for _, text in doc_texts]
+        def _tf(words, term):
+            return sum(1 for raw, bare in words if raw == term or bare == term)
+
+        # IDF for each query term. Document frequency counts documents that hold the term as a WORD,
+        # the same way term frequency does below. Counting by substring made "byte" look common
+        # wherever "bytes" was common, and its weight collapsed. A term that occurs only inside longer
+        # words has no whole-word documents; it keeps the substring count so the formula stays defined
+        # (its tf is 0 everywhere, so it adds nothing to any score either way).
         idf = {}
         for term in terms:
-            df = sum(1 for _, text in doc_texts if term in text)
+            df = sum(1 for words in doc_words if _tf(words, term))
+            if df == 0:
+                df = sum(1 for _, text in doc_texts if term in text)
             # BM25 IDF with smoothing
             idf[term] = math.log((n_docs - df + 0.5) / (df + 0.5) + 1.0)
 
         # Score each crystal
-        import string
-        _EDGE_PUNCT = string.punctuation + "\u2018\u2019\u201c\u201d\u2014\u2013\u2026"
         hits = []
-        for c, text_lower in doc_texts:
-            words = text_lower.split()
+        for (c, text_lower), words in zip(doc_texts, doc_words):
             dl = len(words)
             score = 0.0
             term_hits = 0
 
             for term in terms:
+                # Reach is unchanged: a document that holds the term anywhere, even inside a longer
+                # word, is still returned. Only whole-word occurrences carry weight.
                 if term not in text_lower:
                     continue
                 term_hits += 1
-                # Term frequency in this document. Tokens from split() keep their
-                # punctuation ("garfunkel,"), so compare edge-stripped tokens; a bare
-                # words.count(term) scored 0 for a term the substring test had just found.
-                tf = sum(1 for w in words if w == term or w.strip(_EDGE_PUNCT) == term)
+                tf = _tf(words, term)
                 # BM25 formula
                 numerator = tf * (k1 + 1)
                 denominator = tf + k1 * (1 - b + b * dl / max(avg_dl, 1))
