@@ -3796,6 +3796,8 @@ class FishEngine:
             idf[term] = math.log((n_docs - df + 0.5) / (df + 0.5) + 1.0)
 
         # Score each crystal
+        import string
+        _EDGE_PUNCT = string.punctuation + "\u2018\u2019\u201c\u201d\u2014\u2013\u2026"
         hits = []
         for c, text_lower in doc_texts:
             words = text_lower.split()
@@ -3807,8 +3809,10 @@ class FishEngine:
                 if term not in text_lower:
                     continue
                 term_hits += 1
-                # Term frequency in this document
-                tf = words.count(term)
+                # Term frequency in this document. Tokens from split() keep their
+                # punctuation ("garfunkel,"), so compare edge-stripped tokens; a bare
+                # words.count(term) scored 0 for a term the substring test had just found.
+                tf = sum(1 for w in words if w == term or w.strip(_EDGE_PUNCT) == term)
                 # BM25 formula
                 numerator = tf * (k1 + 1)
                 denominator = tf + k1 * (1 - b + b * dl / max(avg_dl, 1))
