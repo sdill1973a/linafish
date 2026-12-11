@@ -36,4 +36,4 @@ def test_term_next_to_punctuation_scores_for_its_document(tmp_path):
 def test_clean_token_still_counts(tmp_path):
     """The other direction: a term with no punctuation beside it keeps scoring as before."""
     out = _engine(tmp_path).recall("fog", top=4, no_heat=True)
-    assert out.index("fog") < len(out) and "harbor lights" in out.split("\n\n")[0] + out[:400]
+    assert "harbor lights" in out.split("\n\n")[1], "the one document holding the word comes first: " + out[:300]

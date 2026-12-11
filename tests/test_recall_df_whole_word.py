@@ -48,10 +48,42 @@ def test_longer_word_documents_are_still_returned(tmp_path):
 
 
 def test_query_term_ending_in_punctuation_matches_its_raw_token(tmp_path):
-    """A term like "c++" would be stripped to "c" if only bare tokens were compared."""
+    """A term like "c++" keeps its symbols; it is matched as typed."""
     e = FishEngine(name="probe", state_dir=tmp_path, no_heat=True)
     for line in ["He wrote the parser in c++ over one winter.", "The harbor lights held steady through the fog.",
                  "Boats left the harbor before the tide turned."]:
         e.eat(line, source="seed")
     out = e.recall("c++ harbor", top=3, no_heat=True)
     assert out.index("parser") < out.index("harbor lights"), out[:300]
+
+
+def _eng(tmp_path, docs):
+    e = FishEngine(name="probe", state_dir=tmp_path, no_heat=True)
+    for line in docs:
+        e.eat(line, source="seed")
+    return e
+
+
+def test_symbol_bearing_words_are_not_stripped_into_other_words(tmp_path):
+    """"c++" and "c#" are not the word "c"; ".net" is not "net". Only sentence punctuation, quotes,
+    brackets and markdown marks come off a token's edges (outside review, 2026-12-11)."""
+    docs = ["Ported the old parser to c++ last year.", "The c# rewrite stalled in the spring.",
+            "Plain c is still faster on this box."]
+    out = _eng(tmp_path, docs).recall("c", top=3, no_heat=True)
+    first = out.split("\n\n")[1]
+    assert "Plain c" in first, "the document holding the word itself must come first: " + out[:300]
+
+
+def test_symbol_bearing_term_next_to_sentence_punctuation(tmp_path):
+    """The punctuation fix must reach these terms too: "c++." at the end of a sentence is "c++"."""
+    docs = ["He wrote the whole parser in c++.", "The harbor lights held steady through the fog.",
+            "Boats left the harbor before the tide turned.", "Harbor."]
+    out = _eng(tmp_path, docs).recall("c++ harbor", top=4, no_heat=True)
+    assert "parser" in out.split("\n\n")[1], out[:300]
+
+
+def test_markdown_marks_come_off(tmp_path):
+    docs = ["We heard **Garfunkel** once, down by the water.", "The harbor lights held steady through the fog.",
+            "Boats left the harbor before the tide turned.", "Harbor."]
+    out = _eng(tmp_path, docs).recall("garfunkel harbor", top=4, no_heat=True)
+    assert "Garfunkel" in out.split("\n\n")[1], out[:300]
