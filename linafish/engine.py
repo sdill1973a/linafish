@@ -3788,27 +3788,43 @@ class FishEngine:
         n_docs = len(doc_texts)
         avg_dl = sum(len(t.split()) for _, t in doc_texts) / max(n_docs, 1)
 
-        # IDF for each query term
+        # One cut for both counts: split on whitespace, then take sentence punctuation, quotes, brackets
+        # and markdown marks off each token's edges. Tokens from split() keep their punctuation
+        # ("garfunkel,"), and a bare words.count(term) scored 0 for a term the substring test had just
+        # found. Symbols that make a word what it is stay on: "c++" and "c#" are not "c", ".net" is not
+        # "net"; a trailing sentence mark still comes off ("c++." is "c++").
+        _LEAD = "\"'([{<*_`~\u2018\u201c\u2014\u2013"
+        _TRAIL = ".,;:!?\"')]}>*_`~\u2019\u201d\u2026\u2014\u2013"
+        # Each token is kept both raw and trimmed, so a query term typed with its own punctuation
+        # still matches a token that is exactly that.
+        doc_words = [[(w, w.lstrip(_LEAD).rstrip(_TRAIL)) for w in text.split()] for _, text in doc_texts]
+        def _tf(words, term):
+            return sum(1 for raw, bare in words if raw == term or bare == term)
+
+        # IDF for each query term. Document frequency counts documents that hold the term as a WORD,
+        # the same way term frequency does below. Counting by substring made "byte" look common
+        # wherever "bytes" was common, and its weight collapsed. (A term found only inside longer
+        # words has df 0 and tf 0 everywhere: it adds nothing to any score.)
         idf = {}
         for term in terms:
-            df = sum(1 for _, text in doc_texts if term in text)
+            df = sum(1 for words in doc_words if _tf(words, term))
             # BM25 IDF with smoothing
             idf[term] = math.log((n_docs - df + 0.5) / (df + 0.5) + 1.0)
 
         # Score each crystal
         hits = []
-        for c, text_lower in doc_texts:
-            words = text_lower.split()
+        for (c, text_lower), words in zip(doc_texts, doc_words):
             dl = len(words)
             score = 0.0
             term_hits = 0
 
             for term in terms:
+                # Reach is unchanged: a document that holds the term anywhere, even inside a longer
+                # word, is still returned. Only whole-word occurrences carry weight.
                 if term not in text_lower:
                     continue
                 term_hits += 1
-                # Term frequency in this document
-                tf = words.count(term)
+                tf = _tf(words, term)
                 # BM25 formula
                 numerator = tf * (k1 + 1)
                 denominator = tf + k1 * (1 - b + b * dl / max(avg_dl, 1))

@@ -71,3 +71,12 @@ v2.5.1
 # isolation; 780 passed / 0 failed; Q cold-reviewed the diff: one blocker overruled with reason (learner must not be
 # slimmed), four known items written into CHANGELOG. Line typed by Anchor on his instruction, attributed.
 v2.5.2
+
+# 2026-12-11 11:17 CST — Captain authorized v2.5.3 in session 01L5FeWHNisHcbRcKo3A2eBt: "updtate the fish - lets not
+# keep the world waiting" (in answer to "the fix is not in what runs ... a release is your call when you want it"). This
+# replaces his 00:10 CST line the same day, "Let's not rush a release, build it slowly and get it right". Before tagging:
+# two recall ranking fixes (term next to punctuation; weight by whole word) plus the two fixes already under Unreleased;
+# a context-free Opus API review of the recall change, its one regression (c++ / c# / .net) fixed in 3c7fccf; 793 passed /
+# 0 failed; privacy gate HARD clean on the tree; wheel built and installed in a fresh venv: the same recall probe FAILS on
+# 2.5.2 from PyPI and PASSES on the 2.5.3 wheel. Line typed by Anchor on his instruction, attributed.
+v2.5.3

@@ -12,8 +12,17 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ## [Unreleased]
 
+## [2.5.3] - 2026-12-11
+
 ### Fixed
 
+- `recall` missed a query word when the stored text had punctuation next to it. A search for `garfunkel` gave no credit
+  to a memory that said "Garfunkel," or "(Garfunkel)", so the right memory could rank below ones that only shared common
+  words. Sentence marks, quotes, brackets and markdown now come off a word before it is counted. Symbols that make a
+  word what it is stay on: `c++` and `c#` are not `c`, and `.net` is not `net`.
+- `recall` weighed a query word by every memory that contained it as a piece of a longer word, so `art` looked common
+  because of `start` and `part`. A word is now weighed by the memories that hold it as a whole word, so rare words count
+  for more.
 - Stopping `converse` or `http` while the background timer was saving left the server running until the supervisor
   killed it. The stop now waits for that save, commits, and exits.
 - A slow `git add` that ran out of time was killed and left `.git/index.lock` behind, so every later history commit in that
