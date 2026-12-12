@@ -258,6 +258,33 @@ def cmd_heart(args):
     return 0
 
 
+def cmd_kick(args):
+    """The idle kick: the heart's beat for a reader that is sitting still.
+
+    Run from a timer; prints the kick text when one is due, nothing otherwise.
+    `--turn` marks a real turn and restarts the idle clock. Always exits 0.
+        linafish kick --turn --state-dir ~/my-fish
+        linafish kick --state-dir ~/my-fish
+    """
+    try:
+        state_dir = Path(args.state_dir) if args.state_dir else Path.home() / ".linafish"
+        from .heart import kick, turn
+        if args.turn:
+            turn(state_dir)
+            return 0
+        out = kick(state_dir,
+                   config_path=Path(args.config) if args.config else None)
+        if out:
+            text = json.dumps(out) if args.json else out["text"]
+            try:
+                print(text)
+            except UnicodeEncodeError:
+                sys.stdout.buffer.write(text.encode("utf-8", errors="replace") + b"\n")
+    except Exception:
+        pass  # never a traceback into the host's timer
+    return 0
+
+
 def cmd_vizmem(args):
     """The visuospatial sketchpad — LiNafish 2.0, Part II.
 
@@ -2754,6 +2781,16 @@ def cmd_doctor(args):
                     print(f"        family paths in heart.toml resolve to real fish.")
         except Exception as e:
             print(f"    (could not read beat log: {e})")
+        try:
+            from .heart import read_idle_log
+            kicks = read_idle_log(state_dir)
+            if kicks:
+                print(f"    idle kicks logged: {len(kicks)}  "
+                      f"last: {kicks[-1].get('ts', '?')}")
+            else:
+                print("    no idle kicks logged")
+        except Exception as e:
+            print(f"    (could not read idle log: {e})")
         print()
 
         # -- Usage signal liveness (2.0 invariant 1, deliberate half) --
@@ -3209,6 +3246,7 @@ _COMMAND_TABLE = {
     "eat": cmd_eat,
     "taste": cmd_taste,
     "heart": cmd_heart,
+    "kick": cmd_kick,
     "vizmem": cmd_vizmem,
     "recall": cmd_recall,
     "status": cmd_status,
@@ -3224,6 +3262,7 @@ _COMMAND_TABLE = {
     "diff": cmd_diff,
     "revert": cmd_revert,
     "heart": cmd_heart,
+    "kick": cmd_kick,
     "vizmem": cmd_vizmem,
     "recall": cmd_recall,
     "ask": cmd_ask,
@@ -3537,6 +3576,18 @@ def main():
                          help="Where the family lives (default: ~/.linafish/)")
     heart_p.add_argument("--config", type=_user_path,
                          help="heart.toml path (default: <state-dir>/heart.toml)")
+
+    kick_p = sub.add_parser(
+        "kick",
+        help="The idle kick: print a prompt when the reader has sat idle long enough")
+    kick_p.add_argument("--state-dir", type=_user_path,
+                        help="Where the idle state lives (default: ~/.linafish/)")
+    kick_p.add_argument("--config", type=_user_path,
+                        help="heart.toml path (default: <state-dir>/heart.toml)")
+    kick_p.add_argument("--turn", action="store_true",
+                        help="Mark a real turn (restarts the idle clock)")
+    kick_p.add_argument("--json", action="store_true",
+                        help="Print the whole kick as JSON")
 
     vizmem_p = sub.add_parser(
         "vizmem",

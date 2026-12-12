@@ -79,6 +79,35 @@ linafish doctor --name journal --state-dir ~/my-fish
 #     beats logged: 7  fired: 6  surfaced: 4  last: 2026-07-31T14:41:53+00:00
 ```
 
+## The idle kick
+
+The heart beats when the reader takes a turn. The kick is the beat when the
+reader sits idle. LiNafish has no reader of its own, so it ships the mechanism
+only: your timer calls it and delivers the text.
+
+```bash
+linafish kick --turn --state-dir ~/my-fish   # on every real turn
+linafish kick --state-dir ~/my-fish          # from a timer; prints only when due
+```
+
+`--json` prints `text`, `level`, `n` and `idle_s`. Nothing prints until a first
+turn has been marked. Each repeat without a turn waits `step` seconds longer, and
+a turn resets it. Optional settings in `heart.toml`, shown with their defaults
+(no file or `[family]` needed):
+
+```toml
+[idle]
+enabled = true
+first = 300        # idle seconds before the first kick
+step = 60          # seconds added per repeat
+level = "local"    # a label: your host picks which agent or model gets the kick
+prompt = "idle {minutes} min (kick {n}). Nothing asked for this. If something open is yours, do it; if not, say nothing."
+```
+
+A malformed `[idle]` value or an unreadable file disarms the kick. Fired kicks
+are logged in `heart_idle_log.jsonl`, separate from the beat log, and
+`linafish doctor` reports them.
+
 ## heart.toml is yours and never ships
 
 The mechanism is public; the family is the person. `heart.toml` names which

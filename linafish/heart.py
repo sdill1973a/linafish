@@ -35,6 +35,11 @@ ship as enforced behavior rather than advice:
    reads — recording beats attempted and surfaced. **Quiet stays valid; silence
    about the silence does not.** ``linafish doctor`` reads that log.
 
+THE IDLE KICK is the complement: the beat when the reader sits idle instead of
+taking a turn. There is no reader here, so only the mechanism ships: a host
+timer polls :func:`kick` and delivers the text; :func:`turn` marks a real turn.
+It keeps its own state and log files and never touches the store or the beat log.
+
 Config lives at ``<state_dir>/heart.toml``. It is identity-configuration — the
 family is the person, and the wall pattern names where you speak publicly — so
 it stays local and is never shipped. The MECHANISM is public; the family never.
@@ -42,6 +47,8 @@ it stays local and is never shipped. The MECHANISM is public; the family never.
 from __future__ import annotations
 
 import json
+import math
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -72,6 +79,15 @@ DEFAULTS = {
     "min_matched_terms": 2,
 }
 
+IDLE_DEFAULTS = {
+    "enabled": True,
+    "first": 300.0,       # idle seconds before the first kick
+    "step": 60.0,         # seconds added to the wait per repeat
+    "level": "local",     # a label; the host decides who receives the kick
+    "prompt": ("idle {minutes} min (kick {n}). Nothing asked for this. "
+               "If something open is yours, do it; if not, say nothing."),
+}
+
 # recall renders "[X/Y terms] (source)\n  excerpt"
 _HDR = re.compile(r"^\[(\d+)/(\d+) terms\]\s*\(([^)]*)\)\s*$")
 
@@ -88,19 +104,25 @@ class HeartConfig:
         self.wall_pattern: Optional[re.Pattern] = None
         for k, v in DEFAULTS.items():
             setattr(self, k, v)
+        # [idle] defaults exist even when the file or the family does not.
+        self.idle = dict(IDLE_DEFAULTS)
+        self.idle_error: Optional[str] = None
 
         if not path.exists():
             self.error = "no heart.toml"
             return
         if _toml is None:
             self.error = "no TOML parser (pip install tomli on py3.10)"
+            self.idle_error = self.error
             return
         try:
             raw = _toml.loads(path.read_text(encoding="utf-8"))
         except Exception as e:  # noqa: BLE001
             self.error = f"unparseable heart.toml: {e}"
+            self.idle_error = self.error
             return
 
+        self._parse_idle(raw.get("idle"))
         base = path.parent
         fam = raw.get("family") or {}
         if isinstance(fam, list):
@@ -150,6 +172,29 @@ class HeartConfig:
 
         if not self.family:
             self.error = self.error or "heart.toml declares no family"
+
+
+    def _parse_idle(self, table) -> None:
+        """Read [idle]. A bad value disarms the kick (never the beat): guessing
+        at what a broken setting meant could fire a kick the host turned off."""
+        if table is None:
+            return
+        if not isinstance(table, dict):
+            self.idle_error = "heart.toml idle: expected a table"
+            return
+        for key, default in IDLE_DEFAULTS.items():
+            if key not in table:
+                continue
+            value = table[key]
+            if isinstance(default, float):
+                ok = (type(value) in (int, float) and math.isfinite(value)
+                      and value >= 0)
+            else:
+                ok = isinstance(value, type(default))
+            if ok:
+                self.idle[key] = value
+            else:
+                self.idle_error = f"bad idle.{key}"
 
 
 def _beat_log_path(state_dir: Path) -> Path:
@@ -292,4 +337,100 @@ def read_beat_log(state_dir: Path, limit: int = 200) -> list[dict]:
             out.append(json.loads(line))
         except Exception:  # noqa: BLE001
             continue
+    return out
+
+
+# -- The idle kick ------------------------------------------------------------
+
+def _idle_state_path(state_dir: Path) -> Path:
+    return state_dir / "heart_idle.json"
+
+
+def _idle_log_path(state_dir: Path) -> Path:
+    return state_dir / "heart_idle_log.jsonl"
+
+
+def idle_wait(repeats: int, first: float = 300.0, step: float = 60.0) -> float:
+    """Seconds of idleness required before the next kick."""
+    return first + step * max(0, repeats)
+
+
+def _write_idle_state(state_dir: Path, since: float, repeats: int) -> None:
+    """Atomic replace. Raises on failure; callers own the fail-silence."""
+    path = _idle_state_path(state_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps({"since": since, "repeats": repeats}),
+                   encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def turn(state_dir: Path, now: Optional[float] = None) -> None:
+    """A real turn happened: restart the idle clock. Never raises."""
+    try:
+        _write_idle_state(Path(state_dir),
+                          time.time() if now is None else now, 0)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def kick(state_dir: Path, config_path: Optional[Path] = None,
+         now: Optional[float] = None) -> Optional[dict]:
+    """Return the kick if one is due, else None. Never raises.
+
+    Inert until :func:`turn` has run once: idleness needs a turn to be measured
+    from. Only a fired kick is logged, so polling leaves no trace.
+    """
+    try:
+        state_dir = Path(state_dir)
+        cfg = HeartConfig(Path(config_path) if config_path
+                          else state_dir / "heart.toml")
+        if cfg.idle_error or not cfg.idle["enabled"]:
+            return None
+        state = json.loads(
+            _idle_state_path(state_dir).read_text(encoding="utf-8"))
+        since = float(state["since"])
+        repeats = max(0, int(state["repeats"]))
+        now = time.time() if now is None else now
+        idle = now - since
+        wait = idle_wait(repeats, cfg.idle["first"], cfg.idle["step"])
+        if not (math.isfinite(idle) and idle >= wait):
+            return None
+        n = repeats + 1
+        out = {
+            "text": cfg.idle["prompt"].format(minutes=int(idle // 60), n=n),
+            "level": cfg.idle["level"],
+            "n": n,
+            "idle_s": int(idle),
+        }
+        # State first: if it cannot be saved, stay quiet rather than re-fire
+        # on every poll.
+        _write_idle_state(state_dir, now, n)
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        row = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+               "n": n, "idle_s": out["idle_s"], "level": out["level"]}
+        with open(_idle_log_path(state_dir), "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def read_idle_log(state_dir: Path, limit: int = 200) -> list[dict]:
+    """Tail of the fired-kick log, for `doctor`."""
+    try:
+        lines = _idle_log_path(Path(state_dir)).read_text(
+            encoding="utf-8", errors="replace").splitlines()[-limit:]
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except Exception:  # noqa: BLE001
+            continue
+        if isinstance(row, dict):
+            out.append(row)
     return out
