@@ -1112,8 +1112,15 @@ class MIVectorizer:
 
         return vector
 
-    def save(self, path: str):
+    def save(self, path: str, keep=None):
         """Persist vectorizer state for reuse across sessions.
+
+        ``keep`` writes the file as a BASIS slimmed to those words, straight from this
+        table and without changing it: the same file ``slim_to(keep)`` then ``save`` gives,
+        with no second copy of the table (linafish#124).
+
+        The pair cap bounds a learner. It never applies to a slimmed basis: that is already
+        only the pairs vectors are scored with, and cutting it loses scoring pairs.
 
         Uses ``_atomic_write_json`` so a mid-write interrupt or crash
         cannot leave ``mi_vectorizer.json`` in a partially-written
@@ -1122,8 +1129,12 @@ class MIVectorizer:
         prevented on the write side AND recovered from on the read
         side if it ever slips through another path.
         """
-        cap = _max_pair_counts()
-        total_pairs = len(self.pair_counts)
+        keep = set(keep or ())
+        slim = sorted(keep) if keep else getattr(self, 'basis_slim', None)
+        table = (Counter({p: c for p, c in self.pair_counts.items() if p[0] in keep or p[1] in keep})
+                 if keep else self.pair_counts)
+        cap = 0 if slim else _max_pair_counts()
+        total_pairs = len(table)
         if cap and total_pairs > cap:
             # THE VALVE, flipped (linafish#56): keep the cap-sized budget by MI
             # CONTRIBUTION, not raw frequency. Honest scope (Olorina, #56
@@ -1169,14 +1180,14 @@ class MIVectorizer:
                                    key=_contribution)
             _warn_pair_truncation(str(path), len(pairs), total_pairs)
         else:
-            pairs = self.pair_counts.most_common()
+            pairs = table.most_common()
 
         # A file must remember how much it has lost, cumulatively. Before
         # this field, each truncated save re-based "total" on the already-
         # truncated table, so a 97% loss reported itself as 1% after one
         # round trip — the evidence of the loss was in the part dropped
         # (linafish#56: "the file forgets how much it lost").
-        true_total = max(total_pairs, getattr(self, 'pair_counts_true_total', 0))
+        true_total = max(len(self.pair_counts), getattr(self, 'pair_counts_true_total', 0))
         # Mass carried the same way: max() so a save from a truncated state
         # cannot re-base the denominator on the surviving table.
         true_mass = max(sum(self.pair_counts.values()),
@@ -1201,7 +1212,7 @@ class MIVectorizer:
             'pair_mass_true_total': true_mass,
             'basis_epoch': getattr(self, 'basis_epoch', None),
             # A slimmed basis (2.5.1) holds only pairs touching these words, on purpose.
-            'basis_slim': getattr(self, 'basis_slim', None),
+            'basis_slim': slim,
         }
         _atomic_write_json(path, data)
 
@@ -2253,12 +2264,18 @@ class UniversalFish:
     def adopt_basis(self, vocab: List[str]):
         """THE place the basis changes (steps 1-3 of FishEngine._adopt_basis; no engine needed).
 
-        live -> basis through the save format (applies the pair-count cap exactly as a restart
-        would, and leaves the on-disk basis byte-identical to the in-memory one), then install
-        ``vocab``, mark frozen, bump the epoch, refresh the parser's MI context.
+        live -> basis through the save format (so the on-disk basis and the in-memory one are the
+        same), then install ``vocab``, mark frozen, bump the epoch, refresh the parser's MI
+        context. The basis is slimmed to ``vocab`` as it is written, before any cap, so it holds
+        every pair it is scored with however large the learner is (linafish#124).
         """
         self.live_vectorizer.basis_epoch = self.epoch + 1     # stamped into the file (see _load_state)
-        self.live_vectorizer.save(self.vectorizer_path)
+        slim = vocab if os.environ.get("LINAFISH_SLIM_BASIS", "1").strip() != "0" else None
+        if slim and not os.path.exists(self.live_vectorizer_path):
+            # The learner goes to disk first: without its file, the next load would rebuild it
+            # from the slimmed basis.
+            self.live_vectorizer.save(self.live_vectorizer_path)
+        self.live_vectorizer.save(self.vectorizer_path, keep=slim)
         basis = MIVectorizer()
         basis.load(self.vectorizer_path)
         if basis.doc_count != self.live_vectorizer.doc_count:
@@ -2272,9 +2289,8 @@ class UniversalFish:
         self.frozen = True
         self.epoch += 1
         if self.parser is not None:
-            # Reads ALL pairs (exemplar context), so it runs before the slim.
-            self.parser.update_mi_context(self.vectorizer)
-        self._slim_basis(write=True)
+            # Reads ALL pairs (exemplar context), so it reads the learner, not the slimmed basis.
+            self.parser.update_mi_context(self.live_vectorizer)
 
     def _slim_basis(self, write: bool) -> None:
         """Slim the basis to the vocab (2.5.1; ``LINAFISH_SLIM_BASIS=0`` turns it off).
