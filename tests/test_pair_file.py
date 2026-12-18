@@ -25,8 +25,8 @@ from linafish.pairfile import PairFile, PairFileError
 
 
 def _tok(i):
-    # distinct lowercase tokens: 'taa', 'tab', ...
-    return "t" + chr(97 + (i // 26) % 26) + chr(97 + i % 26)
+    # distinct lowercase tokens: 'taaa', 'taab', ... (17,576 of them)
+    return "t" + chr(97 + (i // 676) % 26) + chr(97 + (i // 26) % 26) + chr(97 + i % 26)
 
 
 def _stream(n, vocab=120, seed=7):
@@ -66,8 +66,8 @@ def test_matches_counter_through_folds(tmp_path):
         assert store.get(f"{a}|{b}") == c       # the 'a|b' string form
         assert store[(a, b)] == c
         assert (a, b) in store
-    assert store.get(("zzz", "taa"), 0) == 0
-    assert ("zzz", "taa") not in store
+    assert store.get(("zzz", "taaa"), 0) == 0
+    assert ("zzz", "taaa") not in store
     assert sum(store.values()) == store.mass
     assert set(store) == set(ref)
 
@@ -130,7 +130,7 @@ def test_delta_file_round_trip(tmp_path):
     assert _plain(again) == dict(ref)
     assert again.mass == sum(ref.values())
     # and it keeps working after the reopen
-    again.incr("taa", "tab", 5); ref[("taa", "tab")] += 5
+    again.incr("taaa", "taab", 5); ref[("taaa", "taab")] += 5
     man2 = again.checkpoint(stamp=3)
     third = PairFile.open(_prefix(tmp_path), man2)
     assert _plain(third) == dict(ref)
@@ -262,15 +262,15 @@ def test_crash_between_writes_leaves_a_whole_table(tmp_path, monkeypatch, point,
     assert _plain(survivor) == state_a
     assert survivor.mass == sum(state_a.values())
     # life goes on: the next save works and clears what the crash left behind
-    survivor.incr("taa", "tab", 2)
+    survivor.incr("taaa", "taab", 2)
     man = survivor.checkpoint(stamp=4)
     survivor.sweep(man)
     names = set(os.listdir(tmp_path))
     assert not [x for x in names if x.endswith(".tmp")]
-    keep = {man["base"], man.get("delta"), man.get("prev_base")} - {None}
+    keep = {man["base"], man.get("delta"), man.get("prev_base"), man.get("prev_delta")} - {None}
     assert {x for x in names if ".pairs-" in x or ".delta-" in x} == keep
     final = PairFile.open(prefix, man)
-    state_a[("taa", "tab")] = state_a.get(("taa", "tab"), 0) + 2
+    state_a[("taaa", "taab")] = state_a.get(("taaa", "taab"), 0) + 2
     assert _plain(final) == state_a
 
 
@@ -278,14 +278,14 @@ def test_sweep_keeps_the_previous_generation(tmp_path):
     """A mirror that copied the JSON a moment ago must still find the file it names."""
     prefix = _prefix(tmp_path)
     store = PairFile.create(prefix, fold_limit=1)
-    store.incr("taa", "tab")
+    store.incr("taaa", "taab")
     m1 = store.checkpoint(stamp=1); store.sweep(m1)
-    store.incr("taa", "tac")
+    store.incr("taaa", "taac")
     m2 = store.checkpoint(stamp=2); store.sweep(m2)
     assert m2["base"] != m1["base"] and m2["prev_base"] == m1["base"]
     assert os.path.exists(os.path.join(tmp_path, m1["base"]))
     assert len(PairFile.open(prefix, m1)) == 1       # the older manifest still opens
-    store.incr("taa", "tad")
+    store.incr("taaa", "taad")
     m3 = store.checkpoint(stamp=3); store.sweep(m3)
     assert not os.path.exists(os.path.join(tmp_path, m1["base"]))
 
@@ -298,7 +298,7 @@ def _committed(tmp_path):
     for a, b in _stream(600):
         store.incr(a, b)
     store.fold(stamp=1)
-    store.incr("taa", "tab")
+    store.incr("taaa", "taab")
     return prefix, store.checkpoint(stamp=2)
 
 
@@ -346,16 +346,16 @@ def test_manifest_totals_are_checked(tmp_path):
 
 def test_count_saturates_instead_of_raising(tmp_path):
     store = PairFile.create(_prefix(tmp_path), fold_limit=10 ** 9)
-    store.incr("taa", "tab", 2 ** 32 + 5)
-    store.incr("taa", "tac", 7)
+    store.incr("taaa", "taab", 2 ** 32 + 5)
+    store.incr("taaa", "taac", 7)
     store.fold(stamp=1)                           # must not raise
-    assert store.get(("taa", "tab")) == 2 ** 32 - 1
-    assert store.get(("taa", "tac")) == 7
+    assert store.get(("taaa", "taab")) == 2 ** 32 - 1
+    assert store.get(("taaa", "taac")) == 7
     assert store.saturated == 1
-    store.incr("taa", "tab")                      # stays pinned
+    store.incr("taaa", "taab")                      # stays pinned
     man = store.checkpoint(stamp=2)
     store.fold(stamp=3)
-    assert store.get(("taa", "tab")) == 2 ** 32 - 1
+    assert store.get(("taaa", "taab")) == 2 ** 32 - 1
     assert store.mass == sum(store.values())
 
 
