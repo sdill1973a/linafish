@@ -243,8 +243,6 @@ def test_crash_during_save_leaves_old_or_new_whole(tmp_path, disk_env, monkeypat
     v.save(path)
     for d in docs_b:
         v.feed(d)
-    for d in _docs(n=1, seed=50):
-        pass
     if point.startswith("base"):
         v.pair_counts.fold_limit = 1
 
@@ -263,7 +261,6 @@ def test_crash_during_save_leaves_old_or_new_whole(tmp_path, disk_env, monkeypat
     back = MIVectorizer(); back.disk_pairs = True
     back.load(path)
     assert isinstance(back.pair_counts, PairFile)
-    # ref_b here must also carry the extra seed-50 doc in the right place
     want = ref_b if point == "manifest_written" else ref_a
     _same_stats(back, want)
     assert back.doc_count == want.doc_count
@@ -367,3 +364,18 @@ def test_switch_off_keeps_master_behaviour(tmp_path, monkeypatch):
     assert isinstance(f.live_vectorizer.pair_counts, Counter)
     assert _sidecars(tmp_path / "off") == []
     assert len(json.load(open(f.live_vectorizer_path))["pair_counts"]) == 20
+
+
+def test_a_disk_learner_past_the_cap_gives_the_uncapped_basis(tmp_path, monkeypatch):
+    """linafish#124 on this path too: the cap bounds the learner's file, never the basis."""
+    monkeypatch.setenv("LINAFISH_LEARNER_DISK_MIN", "0")
+    docs, got = _docs(n=50), {}
+    for cap in ("0", "20"):
+        monkeypatch.setenv("LINAFISH_MAX_PAIR_COUNTS", cap)
+        f = _fish(tmp_path, "cap" + cap, docs, True, monkeypatch)
+        assert isinstance(f.live_vectorizer.pair_counts, PairFile)
+        f.adopt_basis(f.live_vectorizer.get_vocab(size=10, d=4.0))
+        got[cap] = dict(f.vectorizer.pair_counts)
+        on_disk = MIVectorizer(); on_disk.load(f.vectorizer_path)
+        assert dict(on_disk.pair_counts) == got[cap], "file and memory must agree"
+    assert len(got["0"]) > 20 and got["20"] == got["0"]

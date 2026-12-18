@@ -22,6 +22,9 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field, asdict
 from typing import List, Tuple, Optional, Dict
 
+from . import pairfile
+from .pairfile import PairFile, PairFileError
+
 
 # Maximum text length stored per crystal. Set to 0 to disable truncation.
 #
@@ -57,6 +60,127 @@ def _max_pair_counts() -> int:
         return max(0, int(raw))
     except ValueError:
         return 100000
+
+
+# --- linafish#123: the LEARNER's pair table on disk -------------------------------
+# A learner whose table is larger than the bound keeps all of it in a sidecar beside
+# its JSON (linafish/pairfile.py) and nothing is dropped. A learner under the
+# bound keeps today's file exactly. The basis is never stored this way.
+_DISK_MIN_DEFAULT = 100000      # never go to disk below this many pairs
+_COMPAT_MAX = 100000            # most pairs repeated in the JSON for an older reader
+_COMPAT_REFRESH = 1.1           # ...recomputed when the table has grown by this factor
+_SCAN_MIN_BYTES = 8 << 20       # legacy JSON at least this large is read in a stream
+_CONVERT_FOLD = 500000
+
+
+def _learner_on_disk() -> bool:
+    """``LINAFISH_LEARNER_ON_DISK=0`` keeps every learner in memory, as before."""
+    return (os.environ.get("LINAFISH_LEARNER_ON_DISK", "1").strip() != "0"
+            and pairfile.available())
+
+
+def _disk_threshold() -> int:
+    """A learner with more pairs than this is kept on disk. It is the save bound
+    (``LINAFISH_MAX_PAIR_COUNTS``), and never less than ``LINAFISH_LEARNER_DISK_MIN``:
+    the point where a fish would otherwise start losing pairs."""
+    try:
+        floor = max(0, int(os.environ.get("LINAFISH_LEARNER_DISK_MIN", _DISK_MIN_DEFAULT)))
+    except ValueError:
+        floor = _DISK_MIN_DEFAULT
+    cap = _max_pair_counts()
+    return max(cap, floor) if cap else floor
+
+
+def _sorted_str_pair(k) -> bool:
+    return (isinstance(k, tuple) and len(k) == 2 and isinstance(k[0], str)
+            and isinstance(k[1], str) and k[0] <= k[1] and "\n" not in k[0] and "\n" not in k[1])
+
+
+_PAIR_MARK = b'"pair_counts": {'
+_PAIR_ITEM = re.compile(rb'"([a-z]+)\|([a-z]+)": (\d+)')
+
+
+def _split_learner_json(path: str):
+    """Find the pair table inside a learner file without parsing it.
+
+    Returns ``(header, start, end)``: the file's JSON with an empty ``pair_counts``, and
+    the byte range of the table's contents. None when the file is not shaped the way
+    ``save`` writes it; the caller then parses it whole, as before.
+    """
+    try:
+        with open(path, "rb") as f:
+            pre, start = b"", -1
+            while True:
+                chunk = f.read(1 << 20)
+                if not chunk:
+                    return None
+                pre += chunk
+                at = pre.find(_PAIR_MARK, max(0, len(pre) - len(chunk) - len(_PAIR_MARK)))
+                if at >= 0:
+                    start = at + len(_PAIR_MARK)
+                    break
+            pre = pre[:start]
+            f.seek(start)
+            pos, end = start, -1
+            while True:
+                chunk = f.read(8 << 20)
+                if not chunk:
+                    return None
+                at = chunk.find(b"}")
+                if at >= 0:
+                    end = pos + at
+                    break
+                pos += len(chunk)
+            f.seek(end)
+            post = f.read()
+        header = json.loads(pre + post)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(header, dict) or header.get("pair_counts") != {}:
+        return None
+    return header, start, end
+
+
+def _scan_pairs(path: str, start: int, end: int):
+    """Yield ``(a, b, count)`` from the table's byte range, a few megabytes at a time.
+    The last item is ``None, None, entries``: how many entries the range really holds,
+    so the caller can tell whether every one of them was understood."""
+    entries = 0
+    with open(path, "rb") as f:
+        f.seek(start)
+        left, carry = end - start, b""
+        while left > 0 or carry:
+            chunk = f.read(min(left, 8 << 20)) if left > 0 else b""
+            left -= len(chunk)
+            buf = carry + chunk
+            if left > 0:
+                cut = buf.rfind(b', "')
+                if cut < 0:
+                    carry = buf
+                    continue
+                carry, buf = buf[cut:], buf[:cut]
+            else:
+                carry = b""
+            entries += buf.count(b'": ')
+            for m in _PAIR_ITEM.finditer(buf):
+                yield m.group(1).decode("ascii"), m.group(2).decode("ascii"), int(m.group(3))
+    yield None, None, entries
+
+
+def _ignore_sidecars(state_dir: str) -> None:
+    """A fish directory is a git repository and commits with ``add -A``. The sidecar is
+    bulk state like the crystal log: keep it out of history."""
+    try:
+        gi = os.path.join(state_dir, ".gitignore")
+        if not os.path.isdir(os.path.join(state_dir, ".git")):
+            return
+        have = open(gi, encoding="utf-8").read() if os.path.exists(gi) else ""
+        want = [x for x in ("*.json.pairs-*", "*.json.delta-*") if x not in have.splitlines()]
+        if want:
+            with open(gi, "a", encoding="utf-8") as f:
+                f.write(("" if have.endswith("\n") or not have else "\n") + "\n".join(want) + "\n")
+    except OSError:
+        pass
 
 
 _TRUNCATION_WARNED: set = set()
@@ -702,6 +826,12 @@ class MIVectorizer:
     def __init__(self):
         self.token_counts = Counter()       # global token frequencies
         self.pair_counts = Counter()        # co-occurrence counts
+        # linafish#123: True on a fish's LEARNER only. Its table then moves to a sidecar
+        # (a PairFile) once it passes _disk_threshold(); under that, nothing changes.
+        self.disk_pairs = False
+        self.learner_gap_docs = 0           # docs an older version learned past the sidecar
+        self._compat = None                 # the pairs repeated in the JSON for old readers
+        self._compat_n = 0
         self.doc_count = 0                  # total documents seen
         self.token_doc_counts = Counter()   # how many docs contain each token
         # Phase 5 — per-token recency: the doc_count value when each token
@@ -796,6 +926,23 @@ class MIVectorizer:
 
         # Update co-occurrence (within window of 10 tokens)
         window = 10
+        incr = getattr(self.pair_counts, 'incr', None)
+        if incr is not None:
+            # linafish#123: the table is a PairFile. Same pairs, same counts, same mass.
+            added = 0
+            for i, t1 in enumerate(tokens):
+                for j in range(i + 1, min(i + window, len(tokens))):
+                    t2 = tokens[j]
+                    if t1 != t2:
+                        incr(t1, t2)
+                        added += 1
+            self.pair_mass_true_total += added
+            pc = self.pair_counts
+            if pc.delta_len >= pc.hard_limit:
+                # A long feed with no save in between (a re-learn): merge between
+                # documents so the in-memory part stays bounded.
+                pc.fold(self.doc_count)
+            return
         for i, t1 in enumerate(tokens):
             for j in range(i + 1, min(i + window, len(tokens))):
                 t2 = tokens[j]
@@ -808,6 +955,11 @@ class MIVectorizer:
                     # here so mi() reads the true mass between saves, not the
                     # save-time snapshot (#56 Attack 3 fix, 2026-08-15).
                     self.pair_mass_true_total += 1
+
+    def _pair_sum(self) -> int:
+        """Total of all pair counts. A PairFile keeps it; a Counter is summed."""
+        mass = getattr(self.pair_counts, 'mass', None)
+        return mass if mass is not None else sum(self.pair_counts.values())
 
     def mi(self, t1: str, t2: str) -> float:
         """Pointwise mutual information between two tokens."""
@@ -835,7 +987,7 @@ class MIVectorizer:
         # P = the true observation mass (live counter, survives truncation);
         # the cached sum is the floor for hand-built tables that never fed().
         if self._pair_mass_cache is None:
-            self._pair_mass_cache = sum(self.pair_counts.values())
+            self._pair_mass_cache = self._pair_sum()
         pair_mass = max(self.pair_mass_true_total, self._pair_mass_cache)
         if pair_mass == 0:
             return 0.0
@@ -1130,12 +1282,26 @@ class MIVectorizer:
         side if it ever slips through another path.
         """
         keep = set(keep or ())
+        on_disk = isinstance(self.pair_counts, PairFile)
+        # keep= writes a basis beside the learner. The learner's own table must not move.
+        if self.disk_pairs and not keep and _learner_on_disk():
+            if on_disk and self.pair_counts.prefix == os.path.abspath(path):
+                return self._save_disk(path)
+            if not on_disk and len(self.pair_counts) > _disk_threshold() and self._to_disk(path):
+                return self._save_disk(path)
+        # From here on: today's format. (A PairFile reaches this only when it is
+        # written to some OTHER path: a basis, slimmed or not.)
         slim = sorted(keep) if keep else getattr(self, 'basis_slim', None)
         table = (Counter({p: c for p, c in self.pair_counts.items() if p[0] in keep or p[1] in keep})
                  if keep else self.pair_counts)
         cap = 0 if slim else _max_pair_counts()
         total_pairs = len(table)
-        if cap and total_pairs > cap:
+        if cap and total_pairs > cap and on_disk:
+            pairs = self.pair_counts.top_by_contribution(
+                cap, self.token_counts, sum(self.token_counts.values()) or 1,
+                max(self.pair_mass_true_total, self._pair_sum()) or 1)
+            _warn_pair_truncation(str(path), len(pairs), total_pairs)
+        elif cap and total_pairs > cap:
             # THE VALVE, flipped (linafish#56): keep the cap-sized budget by MI
             # CONTRIBUTION, not raw frequency. Honest scope (Olorina, #56
             # review, measured on three corpora — 83.4% / 87.1% / 86.5%
@@ -1179,6 +1345,8 @@ class MIVectorizer:
             pairs = heapq.nlargest(cap, self.pair_counts.items(),
                                    key=_contribution)
             _warn_pair_truncation(str(path), len(pairs), total_pairs)
+        elif on_disk and not keep:
+            pairs = sorted(self.pair_counts.items(), key=lambda kc: (-kc[1], kc[0]))
         else:
             pairs = table.most_common()
 
@@ -1190,12 +1358,18 @@ class MIVectorizer:
         true_total = max(len(self.pair_counts), getattr(self, 'pair_counts_true_total', 0))
         # Mass carried the same way: max() so a save from a truncated state
         # cannot re-base the denominator on the surviving table.
-        true_mass = max(sum(self.pair_counts.values()),
+        true_mass = max(self._pair_sum(),
                         getattr(self, 'pair_mass_true_total', 0))
+        data = self._state_dict({f"{k[0]}|{k[1]}": v for k, v in pairs},
+                                total_pairs, true_total, true_mass, slim)
+        _atomic_write_json(path, data)
 
-        data = {
+    def _state_dict(self, pairs: dict, total_pairs: int, true_total: int, true_mass: int,
+                    slim=None) -> dict:
+        """The saved form. ``pairs`` is the ``'a|b': count`` block that goes in the file."""
+        return {
             'token_counts': dict(self.token_counts.most_common()),
-            'pair_counts': {f"{k[0]}|{k[1]}": v for k, v in pairs},
+            'pair_counts': pairs,
             'doc_count': self.doc_count,
             'token_doc_counts': dict(self.token_doc_counts.most_common()),
             'token_last_doc': dict(self.token_last_doc),
@@ -1212,9 +1386,197 @@ class MIVectorizer:
             'pair_mass_true_total': true_mass,
             'basis_epoch': getattr(self, 'basis_epoch', None),
             # A slimmed basis (2.5.1) holds only pairs touching these words, on purpose.
-            'basis_slim': slim,
+            'basis_slim': slim or getattr(self, 'basis_slim', None),
         }
+
+    # --- linafish#123: the learner's table on disk ---------------------------------
+
+    def _to_disk(self, path: str) -> bool:
+        """Move an in-memory table to a sidecar beside ``path``. False = left as it was."""
+        pc = self.pair_counts
+        if not all(_sorted_str_pair(k) and isinstance(v, int) and v >= 0 for k, v in pc.items()):
+            return False            # a hand-built table this layout cannot hold faithfully
+        store = None
+        try:
+            store = PairFile.create(path, pc.items(), fold_limit=_CONVERT_FOLD,
+                                    stamp=self.doc_count)
+        except (OSError, ValueError, PairFileError) as exc:
+            import logging
+            logging.getLogger(__name__).warning(
+                "MIVectorizer.save: could not move the pair table of %s to a sidecar (%s); "
+                "saving it in the old format", path, exc)
+            return False
+        store.fold_limit = 200000
+        self.pair_counts = store
+        self._compat = None
+        self._pair_mass_cache = None
+        _ignore_sidecars(os.path.dirname(os.path.abspath(path)))
+        return True
+
+    def _save_disk(self, path: str):
+        """Save a learner whose table is a PairFile.
+
+        Order matters. The sidecar files are written first, each under a new name. Then
+        this JSON, which names them, replaces the old one atomically: that replace is the
+        commit. Only then are files the new JSON does not name removed. A crash at any
+        point leaves either the previous save or this one, whole.
+
+        The JSON still carries a ``pair_counts`` block: the top pairs by MI contribution,
+        with honest ``kept`` / ``total`` fields. A linafish from before the sidecar reads
+        that as an ordinary truncated learner. The block is recomputed only when the
+        table has grown by a tenth, so between refreshes its counts are a little behind.
+        """
+        pc = self.pair_counts
+        man = pc.checkpoint(stamp=self.doc_count)
+        n = len(pc)
+        if self._compat is None or n > self._compat_n * _COMPAT_REFRESH:
+            cap = _max_pair_counts()
+            k = min(cap, _COMPAT_MAX) if cap else _COMPAT_MAX
+            top = pc.top_by_contribution(
+                k, self.token_counts, sum(self.token_counts.values()) or 1,
+                max(self.pair_mass_true_total, pc.mass) or 1)
+            self._compat = {f"{a}|{b}": c for (a, b), c in top}
+            self._compat_n = n
+        data = {'pairs_sidecar': dict(man, compat_n=self._compat_n)}
+        data.update(self._state_dict(
+            self._compat, n,
+            max(n, getattr(self, 'pair_counts_true_total', 0)),
+            max(pc.mass, getattr(self, 'pair_mass_true_total', 0))))
+        data['pair_counts_kept'] = len(self._compat)
         _atomic_write_json(path, data)
+        pairfile._fault("manifest_written")
+        pc.sweep(man)
+
+    def _load_disk(self, path: str):
+        """Read a learner file for a learner that may keep its table on disk.
+
+        Returns ``(data, store)``: the parsed file and the PairFile to use, or
+        ``(data, None)`` to go on in memory with what ``data`` holds, or None to let
+        ``load`` read the file itself as it always has.
+        """
+        import logging
+        log = logging.getLogger(__name__)
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            return None
+        split = _split_learner_json(path) if size >= _SCAN_MIN_BYTES else None
+        if split is not None:
+            data, start, end = split
+        else:
+            try:
+                with open(path) as f:
+                    data = json.load(f)
+            except (OSError, ValueError, UnicodeDecodeError):
+                return None
+            if not isinstance(data, dict):
+                return None
+
+        def whole(store):
+            # the file's own block is the old readers' copy, not the table
+            if split is not None:
+                with open(path, "rb") as f:
+                    f.seek(start)
+                    block = f.read(end - start)
+                try:
+                    self._compat = json.loads(b"{" + block + b"}")
+                except ValueError:
+                    self._compat = None
+            else:
+                self._compat = data.get('pair_counts') or None
+            out = dict(data)
+            out['pair_counts'] = {}
+            out['pair_counts_kept'] = len(store)
+            out['pair_counts_total'] = max(len(store), data.get('pair_counts_total') or 0) \
+                if data.get('pairs_sidecar') else len(store)
+            return out, store
+
+        def in_memory():
+            if split is None:
+                return data, None
+            return None                      # large and not ours to stream: parse it whole
+
+        man = data.get('pairs_sidecar')
+        if isinstance(man, dict):
+            try:
+                store = PairFile.open(path, man)
+            except PairFileError as exc:
+                log.warning(
+                    "MIVectorizer.load: the pair sidecar of %s cannot be used (%s). Loading "
+                    "only the %s pairs repeated in the JSON; the rest read as never co-occurred. "
+                    "`linafish revectorize` rebuilds the learner from the crystals.",
+                    path, exc, data.get('pair_counts_kept'))
+                return in_memory()
+            self._compat_n = man.get('compat_n') or len(store)
+            return whole(store)
+
+        doc_count = data.get('doc_count', 0) or 0
+        found = PairFile.recover(path)
+        if found is not None:
+            store, stamp = found
+            if stamp == doc_count:
+                # Written by this code and never committed, or an older version loaded and
+                # saved without learning anything: the sidecar is still the whole table.
+                self._compat_n = 0
+                got = whole(store)
+                self._compat = None
+                return got
+            self.learner_gap_docs = doc_count - stamp
+            log.warning(
+                "MIVectorizer.load: %s was last saved by a linafish that does not know the "
+                "pair sidecar, %d document(s) after the sidecar was written. Using the pairs "
+                "in the JSON (truncated); the sidecar files are left in place. "
+                "`linafish revectorize` rebuilds the learner from the crystals.",
+                path, self.learner_gap_docs)
+            return in_memory()
+
+        if split is None:
+            return data, None
+        # A large file in the old format: read its table in a stream, straight into a
+        # sidecar if it is past the bound. json.load of it would hold the whole table as
+        # Python strings (measured: 1.5 GB for 6.4M pairs).
+        threshold = _disk_threshold()
+        head, store, count, entries = [], None, 0, None
+        try:
+            for a, b, c in _scan_pairs(path, start, end):
+                if a is None:
+                    entries = c
+                    break
+                if a > b:
+                    raise ValueError("unsorted key")
+                count += 1
+                if store is None:
+                    head.append((a, b, c))
+                    if count > threshold:
+                        store = PairFile.create(path, fold_limit=_CONVERT_FOLD, stamp=doc_count)
+                        for x, y, z in head:
+                            store.incr(x, y, z)
+                        head = []
+                else:
+                    store.incr(a, b, c)
+                    if store.delta_len >= _CONVERT_FOLD:
+                        store.fold(doc_count)
+            kept = data.get('pair_counts_kept')
+            if entries != count or (kept is not None and kept != count) or \
+                    (store is not None and len(store) != count):
+                raise ValueError(f"read {count} of {entries} entries")
+        except (OSError, ValueError, PairFileError) as exc:
+            log.warning("MIVectorizer.load: could not stream the pair table of %s (%s); "
+                        "parsing the file whole", path, exc)
+            if store is not None:
+                store.sweep({})
+            return None
+        if store is None:
+            out = dict(data)
+            out['pair_counts'] = {f"{a}|{b}": c for a, b, c in head}
+            return out, None
+        if store.delta_len:
+            store.fold(doc_count)
+        store.fold_limit = 200000
+        _ignore_sidecars(os.path.dirname(os.path.abspath(path)))
+        out = dict(data)
+        out['pair_counts_kept'] = kept if kept is not None else count
+        return out, store
 
     def load(self, path: str, keep=None, data=None):
         """Load persisted vectorizer state.
@@ -1234,6 +1596,11 @@ class MIVectorizer:
         import json, os, logging
         if data is None and not os.path.exists(path):
             return
+        store = None
+        if data is None and keep is None and self.disk_pairs and _learner_on_disk():
+            got = self._load_disk(path)
+            if got is not None:
+                data, store = got
         try:
             if data is None:
                 with open(path) as f:
@@ -1319,6 +1686,10 @@ class MIVectorizer:
         # through, not the guard against it.
         self._total_tokens_cache = None
         self._pair_mass_cache = None
+        if store is not None:
+            # linafish#123: the whole table, from the sidecar.
+            self.pair_counts = store
+            self.pair_mass_true_total = max(self.pair_mass_true_total, store.mass)
 
     def ache_relevance(self, text: str) -> float:
         """How much unresolved tension (prediction error) this text carries.
@@ -1815,6 +2186,7 @@ class UniversalFish:
         # primitive only (adopt_basis here / FishEngine._adopt_basis), which snapshots live->basis.
         self.vectorizer = MIVectorizer()
         self.live_vectorizer = MIVectorizer()
+        self.live_vectorizer.disk_pairs = True      # linafish#123: the learner only
         self.vocab: List[str] = []
         self.frozen = False
         # None when every stored vector was computed in the current basis; otherwise
@@ -2200,6 +2572,7 @@ class UniversalFish:
         os.makedirs(self.state_dir, exist_ok=True)
         # The learner is saved every time. The basis changes only inside adopt_basis, which
         # writes it; here it is written only if its file is missing (a brand-new fish).
+        self.live_vectorizer.disk_pairs = True      # also a learner built by revectorize
         self.live_vectorizer.save(self.live_vectorizer_path)
         if not os.path.exists(self.vectorizer_path):
             self.vectorizer.save(self.vectorizer_path)
@@ -2271,6 +2644,8 @@ class UniversalFish:
         """
         self.live_vectorizer.basis_epoch = self.epoch + 1     # stamped into the file (see _load_state)
         slim = vocab if os.environ.get("LINAFISH_SLIM_BASIS", "1").strip() != "0" else None
+        if slim and isinstance(self.live_vectorizer.pair_counts, PairFile):
+            return self._adopt_from_disk_learner(vocab)
         if slim and not os.path.exists(self.live_vectorizer_path):
             # The learner goes to disk first: without its file, the next load would rebuild it
             # from the slimmed basis.
@@ -2291,6 +2666,58 @@ class UniversalFish:
         if self.parser is not None:
             # Reads ALL pairs (exemplar context), so it reads the learner, not the slimmed basis.
             self.parser.update_mi_context(self.live_vectorizer)
+
+    def _adopt_from_disk_learner(self, vocab: List[str]):
+        """``adopt_basis`` for a learner whose pairs are on disk (linafish#123).
+
+        The same basis the code above arrives at, without writing the whole table out as
+        JSON and reading it back: one pass over the learner's pairs keeps the ones that
+        touch the vocabulary (what ``slim_to`` leaves) and the ones that touch a parser
+        exemplar (all that ``update_mi_context`` uses). The learner's pair
+        cap does not apply to it, as above (linafish#124). The basis is a plain Counter.
+        """
+        live = self.live_vectorizer
+        pc = live.pair_counts
+        n = len(pc)
+        header = live._state_dict({}, n, max(n, live.pair_counts_true_total),
+                                  max(pc.mass, live.pair_mass_true_total))
+        header['pair_counts_kept'] = n
+        basis = MIVectorizer()
+        basis.load(self.vectorizer_path, data=json.loads(json.dumps(header)))
+        if basis.doc_count != live.doc_count:
+            raise RuntimeError(
+                f"adopt_basis: the learner's statistics did not round-trip "
+                f"({basis.doc_count} docs read, {live.doc_count} written)")
+        keep = set(vocab)
+        exemplars = None
+        if self.parser is not None:
+            from .parser import _EXEMPLAR_INDEX as exemplars
+        kept, context = Counter(), Counter()
+        for (a, b), c in pc.items():
+            if a in keep or b in keep:
+                kept[(sys.intern(a), sys.intern(b))] = c
+            if exemplars is not None and (a in exemplars or b in exemplars):
+                context[(a, b)] = c
+        basis.pair_mass_true_total = max(basis.pair_mass_true_total, pc.mass)
+        basis.pair_counts_true_total = max(basis.pair_counts_true_total, n)
+        if self.parser is not None and n:
+            if context:
+                basis.pair_counts = context
+                basis._pair_mass_cache = None
+                self.parser.update_mi_context(basis)
+            else:
+                self.parser.mi_context = {}
+                self.parser._propagation_cache.clear()
+        basis.pair_counts = kept
+        basis.basis_slim = sorted(keep)
+        basis._pair_mass_cache = None
+        self.vectorizer = basis
+        self.vocab = vocab
+        self.frozen = True
+        self.epoch += 1
+        if not os.path.exists(self.live_vectorizer_path):
+            live.save(self.live_vectorizer_path)
+        basis.save(self.vectorizer_path)
 
     def _slim_basis(self, write: bool) -> None:
         """Slim the basis to the vocab (2.5.1; ``LINAFISH_SLIM_BASIS=0`` turns it off).
