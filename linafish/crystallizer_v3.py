@@ -19,8 +19,8 @@ import time
 from array import array
 from datetime import datetime, timezone
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field, asdict
-from typing import List, Tuple, Optional, Dict
+from dataclasses import dataclass, field, asdict, fields
+from typing import Any, List, Tuple, Optional, Dict
 
 
 # Maximum text length stored per crystal. Set to 0 to disable truncation.
@@ -184,6 +184,9 @@ class Crystal:
     # (see FishEngine.set_origin in engine.py). Pruning/compaction/
     # deprecation code should skip any crystal with protected=True.
     protected: bool = False
+    # Keys found in this crystal's record that this version has no field for (linafish#128).
+    # Held so a full rewrite writes them back: a newer linafish may own them. None = none.
+    unknown_fields: Optional[Dict[str, Any]] = None
 
     def to_dict(self):
         """Persisted form. TWO deliberate differences from the in-memory shape,
@@ -209,7 +212,22 @@ class Crystal:
         vec = d.pop("mi_vector", None)
         if vec:
             d["miv_b32"] = _pack_vec(vec)
+        for k, v in (d.pop("unknown_fields", None) or {}).items():
+            if k not in _RECORD_KEYS:       # a field of ours always wins over a kept key
+                d[k] = v
         return d
+
+
+# Every key a crystal record can hold that the loader reads. Derived from the dataclass, so a
+# new field cannot be forgotten here.
+_RECORD_KEYS = frozenset(f.name for f in fields(Crystal)) - {"unknown_fields"} | {"miv_b32"}
+
+
+def _unknown_fields(d: dict) -> Optional[Dict[str, Any]]:
+    """The keys of a loaded record this version does not know, or None."""
+    if d.keys() <= _RECORD_KEYS:
+        return None
+    return {k: v for k, v in d.items() if k not in _RECORD_KEYS}
 
 
 # --- compact vector storage (2026-08-09) -----------------------------------
@@ -2030,6 +2048,7 @@ class UniversalFish:
                             episode_kind=d.get('episode_kind'),
                             source_mind=d.get('source_mind'),
                             protected=d.get('protected', False) or False,
+                            unknown_fields=_unknown_fields(d),
                         )
                         # resonance is a runtime alias for mi_vector (six
                         # assignment sites, all `= mi_vector`) and is no longer
