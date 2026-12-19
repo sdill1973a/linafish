@@ -54,7 +54,7 @@ import time as _time
 from .habituation import is_heartbeat  # the gate itself lives in FishEngine.eat()
 
 
-def _listener_content_hash(text: str) -> str:
+def _listener_content_hash(text: str, speaker=None) -> str:
     """Compute the listener plate-dedup hash for a given text.
 
     Truncates to first 500 chars, then normalizes (strips
@@ -67,9 +67,10 @@ def _listener_content_hash(text: str) -> str:
     rate-limiting. NOT a storage-layer dedup; see ``_dedup_helpers``
     docstring for the layered-architecture rationale.
     """
-    return hashlib.md5(
-        normalize_for_dedup(str(text)[:500]).encode("utf-8", errors="replace")
-    ).hexdigest()
+    key = normalize_for_dedup(str(text)[:500])
+    if speaker:                       # the same words from two people are two events (linafish#125)
+        key += f"\x1f{speaker}"
+    return hashlib.md5(key.encode("utf-8", errors="replace")).hexdigest()
 
 
 class RoomListener:
@@ -355,9 +356,12 @@ class RoomListener:
             # Unwrap a common JSON envelope used by federation bridges:
             # {"raw": "...", "text": "...", "body": "..."} in any order.
             text = payload
+            speaker = None          # only a field named so; the topic's sender may be a relay
             try:
                 data = json.loads(payload)
                 if isinstance(data, dict):
+                    from .crystallizer_v3 import clean_speaker
+                    speaker = clean_speaker(data.get("speaker"))
                     text = data.get(
                         "raw", data.get("text", data.get("body", payload))
                     )
@@ -382,7 +386,7 @@ class RoomListener:
             # different layer with different opt-in semantics. See
             # ``_listener_content_hash`` (above) for the canonical
             # implementation; tests share it to avoid drift.
-            content_hash = _listener_content_hash(text)
+            content_hash = _listener_content_hash(text, speaker)
             if content_hash in self.content_hashes:
                 self._skip("duplicate")
                 return
@@ -401,7 +405,7 @@ class RoomListener:
                 f"{sender}:room->{receiver}@"
                 f"{datetime.now().isoformat()[:16]}"
             )
-            result = self.engine.eat(str(text), source=source)
+            result = self.engine.eat(str(text), source=source, speaker=speaker)
             if result.get("reason") in ("heartbeat", "habituated", "ceiling"):
                 self._skip(result["reason"]); return
             self.content_hashes.add(content_hash)

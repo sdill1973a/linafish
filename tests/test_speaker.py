@@ -205,3 +205,22 @@ def test_a_deposit_on_purpose_passes_the_repeat_gate_over_http(tmp_path):
         assert held(e) == ["captain"]
     finally:
         s.shutdown()
+
+
+def test_mcp_eat_takes_a_speaker(tmp_path, monkeypatch):
+    from linafish import server
+    e = fish(tmp_path)
+    got = {}
+    monkeypatch.setattr(server, "_run_stdio_loop", lambda info, tools, handlers: got.update(tools=tools, h=handlers))
+    monkeypatch.setattr(server, "FishEngine", lambda *a, **k: e)
+    server.serve_fish(state_dir=tmp_path)
+    eat = next(t for t in got["tools"] if t["name"] == "fish_eat")
+    assert "speaker" in eat["inputSchema"]["properties"] and eat["inputSchema"]["required"] == ["text"]
+    got["h"]["fish_eat"]({"text": LINE, "speaker": "captain"})
+    assert held(e) == ["captain"]
+
+
+def test_room_listener_hash_knows_two_speakers():
+    from linafish.daemon import _listener_content_hash as h
+    assert h(LINE, "captain") != h(LINE, "olorina") != h(LINE)
+    assert h(LINE) == h(LINE, None)
