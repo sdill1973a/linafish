@@ -168,6 +168,26 @@ def test_over_http(tmp_path):
         s.shutdown()
 
 
+def test_the_server_with_no_token_fills_in_names_but_cannot_change_one(tmp_path):
+    import threading
+    from http.server import ThreadingHTTPServer
+    from linafish.http_server import FishHandler
+    e = fish(tmp_path)
+    i = ids(e)[SEED[0]]
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), type("H", (FishHandler,), {"engine": e}))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    u = f"http://127.0.0.1:{srv.server_address[1]}/speakers"
+    try:
+        assert _call(u, {"names": {i: "Ada"}})["named"] == 1
+        with pytest.raises(urllib.error.HTTPError) as err:
+            _call(u, {"names": {i: "Ben"}, "overwrite": True})
+        assert err.value.code == 403
+        assert _call(u, {"names": {i: "Ben"}})["kept"] == [i]
+        assert fish(tmp_path).fish.crystals[0].speaker == "Ada"
+    finally:
+        srv.shutdown()
+
+
 def test_command_line(tmp_path):
     e = fish(tmp_path / "f")
     i = ids(e)[SEED[0]]

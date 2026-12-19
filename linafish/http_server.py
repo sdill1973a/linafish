@@ -291,13 +291,17 @@ class FishHandler(BaseHTTPRequestHandler):
             self._respond(200, json.dumps(result), content_type="application/json")
 
         elif self.path == "/speakers":
-            # the same door converse has (linafish#127)
+            # converse's door (linafish#127), but it can only fill in a name that is missing. This server asks
+            # nobody for a token, and changing who said something in the past needs more than reaching the port.
+            if body.get("overwrite"):
+                self._respond(403, json.dumps({"error": "overwrite is not offered here: use `linafish speakers --overwrite`, or converse"}), content_type="application/json")
+                return
             names = body.get("names")
             if not isinstance(names, dict) or not names:
                 self._respond(400, json.dumps({"error": "names must be {crystal id: speaker}"}), content_type="application/json")
                 return
             try:
-                result = self.engine.name_speakers(names, overwrite=body.get("overwrite") is True)
+                result = self.engine.name_speakers(names)
             except (ValueError, RuntimeError) as exc:
                 self._respond(400, json.dumps({"error": str(exc)}), content_type="application/json")
                 return
