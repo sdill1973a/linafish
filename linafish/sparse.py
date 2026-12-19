@@ -149,6 +149,10 @@ class SparseIndex:
         and real questions about things the fish does hold come out low. It also cannot see the same thing said in
         other words. So a low number means "not in these words", never "not here".
 
+        A high number has a limit too: it means "these words sit together somewhere", not "this is here". A short question
+        made only of common words comes out loud whatever it asks ("when does the train leave", 0.80): 9 of 10 such
+        questions scored 0.55 or more on a 57K fish (measured by Olorina).
+
         ``look`` bounds the work: only the documents that could score highest are read (on a 28K fish 300 and 1500 fell on
         the same side of 0.55 for 455 of 457 questions, at half the worst-case time). None when there is nothing
         to judge (no words, an empty index)."""
