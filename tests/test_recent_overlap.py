@@ -39,3 +39,30 @@ def test_does_not_tokenize_the_recent_texts(monkeypatch):
     monkeypatch.setattr(grounding, "informative_tokens", lambda t, v: (seen.append(t), real(t, v))[1])
     out = grounding.verdict("lantern ferry", V, ["a lantern by the ferry"] * 50)
     assert out["band"] == "thin-recent" and out["recent_support"] == 1.0 and seen == ["lantern ferry"]
+
+
+def test_long_questions_give_the_same_number_too():
+    r = random.Random(454)
+    many = ["".join(r.choice("abcdefgh") for _ in range(r.randint(4, 6))) for _ in range(80)] + ["q", "tea", "steam"]
+    glue = [" ", "\n", "-", "\u00e9", "\u0130", "\u212a", "'", "7", "", "_", "\ud800"]
+    for _ in range(200):
+        texts = ["".join(r.choice(many) + r.choice(glue) for _ in range(r.randint(0, 60))) for _ in range(r.randint(0, 5))]
+        tokens = grounding.informative_tokens(" ".join(r.sample(many, 40)), V)
+        assert len(tokens) > 16
+        assert grounding.recent_overlap(tokens, texts) == by_sets(tokens, texts)
+
+
+def test_a_long_question_reads_each_text_once():
+    """The work must not grow with the question: s453, 136 words took twice as long as the rule it replaced."""
+    class Text(str):
+        looks = 0
+
+        def lower(self):
+            return Text(str.lower(self))
+
+        def __contains__(self, w):
+            Text.looks += 1
+            return str.__contains__(self, w)
+    words = ["".join(p) for p in zip("abcdefghijklmnopqrstuvwxyz" * 4, "bcdfghjklm" * 11, "aeiou" * 21, "npqrst" * 18)]
+    grounding.recent_overlap(words, [Text("a lantern by the ferry")] * 10)
+    assert len(set(words)) > 60 and Text.looks <= 10
