@@ -246,6 +246,20 @@ class ConverseHandler(BaseHTTPRequestHandler):
                 self._respond(200, self.engine.taste(
                     text, top=top, no_heat=body.get("no_heat")))
 
+        elif parsed.path == "/speakers":
+            # {"names": {crystal id: speaker}, "overwrite": false} (linafish#127). A served fish
+            # has one writer, so naming what it holds has to come through here.
+            names = body.get("names")
+            if not isinstance(names, dict) or not names:
+                self._respond(400, json.dumps({"error": "names must be {crystal id: speaker}"}), "application/json")
+                return
+            try:
+                result = self.engine.name_speakers(names, overwrite=body.get("overwrite") is True)
+            except ValueError as exc:
+                self._respond(400, json.dumps({"error": str(exc)}), "application/json")
+                return
+            self._respond(200, json.dumps(result), "application/json")
+
         elif parsed.path == "/recall_episodic":
             self._handle_recall_episodic(body)
 

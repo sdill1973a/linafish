@@ -290,6 +290,19 @@ class FishHandler(BaseHTTPRequestHandler):
                                      admit=body.get("admit") is not False)
             self._respond(200, json.dumps(result), content_type="application/json")
 
+        elif self.path == "/speakers":
+            # the same door converse has (linafish#127)
+            names = body.get("names")
+            if not isinstance(names, dict) or not names:
+                self._respond(400, json.dumps({"error": "names must be {crystal id: speaker}"}), content_type="application/json")
+                return
+            try:
+                result = self.engine.name_speakers(names, overwrite=body.get("overwrite") is True)
+            except ValueError as exc:
+                self._respond(400, json.dumps({"error": str(exc)}), content_type="application/json")
+                return
+            self._respond(200, json.dumps(result), content_type="application/json")
+
         elif self.path == "/taste":
             text = body.get("text", "")
             top = body.get("top", 5)

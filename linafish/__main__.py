@@ -1023,6 +1023,33 @@ def cmd_compact(args):
     print(f"  Epoch: {result['epoch']}")
 
 
+def cmd_speakers(args):
+    """Name who said it, on crystals the fish already holds."""
+    names = {}
+    for n, line in enumerate(args.file.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        cid, tab, speaker = line.partition("\t")
+        if not tab or not cid.strip() or not speaker.strip():
+            sys.exit(f"  {args.file} line {n}: expected <crystal id><TAB><speaker>. Nothing was changed.")
+        if names.get(cid.strip(), speaker.strip()) != speaker.strip():
+            sys.exit(f"  {args.file} line {n}: {cid.strip()} is given two speakers. Nothing was changed.")
+        names[cid.strip()] = speaker.strip()
+    if not names:
+        sys.exit(f"  {args.file} names nobody. Nothing was changed.")
+    engine = _resolve_engine(args)
+    r = engine.name_speakers(names, overwrite=args.overwrite)
+    print(f"  {engine.name}: {r['named']} named, {r['unchanged']} already so.")
+    for key, why in (("kept", "already had another speaker (--overwrite to change)"),
+                     ("missing", "not in this fish"), ("ambiguous", "carried by more than one crystal, left alone")):
+        if r[key]:
+            print(f"  {len(r[key])} {why}: {', '.join(r[key][:5])}{' ...' if len(r[key]) > 5 else ''}")
+    if r["named"]:
+        _commit_maintenance(engine, f"speakers: {engine.name} | {r['named']} named")
+    if r["missing"] or r["ambiguous"]:
+        sys.exit(1)
+
+
 def cmd_converse(args):
     """Two fish, one conversation."""
     from .converse import serve_converse
@@ -3232,6 +3259,7 @@ _COMMAND_TABLE = {
     "live": cmd_live,
     "seal": cmd_seal,
     "compact": cmd_compact,
+    "speakers": cmd_speakers,
     "converse": cmd_converse,
     "whisper": cmd_whisper,
     "meditate": cmd_meditate,
@@ -3329,6 +3357,12 @@ def main():
     seal_p.add_argument("--state-dir", type=_user_path, help="State directory")
 
     # compact — drop disused vocab from a living fish (living-vocab phase 5)
+    speakers_p = sub.add_parser("speakers", help="Name who said it, on crystals your fish already holds (a served fish: POST /speakers)")
+    speakers_p.add_argument("file", type=_user_path, help="Lines of <crystal id><TAB><speaker>")
+    speakers_p.add_argument("-n", "--name", default="linafish", help="Fish name")
+    speakers_p.add_argument("--state-dir", type=_user_path, help="State directory")
+    speakers_p.add_argument("--overwrite", action="store_true", help="Change a speaker that is already set")
+
     compact_p = sub.add_parser(
         "compact",
         help="Compact a living fish — drop disused vocab, restore eat speed",
