@@ -3475,8 +3475,16 @@ class FishEngine:
     # crystals in memory and extended with the tail on every call, so eats need no hook. LINAFISH_TASTE_SPARSE=on
     # routes taste_dict() here so a served fish can be A/B'd without a new endpoint.
     _sparse: Optional[SparseIndex] = None
+    _sparse_lock = threading.Lock()
 
     def _sparse_index(self) -> SparseIndex:
+        # The server answers each request on its own thread. Without the lock, questions that arrive together before the
+        # first build all add the same crystals to one index; it ends up longer than the fish, every later call throws it
+        # away and starts over, and no taste ever answers while /health stays green.
+        with self._sparse_lock:
+            return self._sparse_index_locked()
+
+    def _sparse_index_locked(self) -> SparseIndex:
         crystals = self.fish.crystals
         idx = self._sparse
         if idx is None:
