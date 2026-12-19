@@ -78,12 +78,74 @@ def test_dedupe_follows_the_name(tmp_path):
 def test_a_failed_write_leaves_memory_as_the_file_is(tmp_path, monkeypatch):
     e = fish(tmp_path)
 
-    def boom():
+    def boom(*a):
         raise OSError("disk full")
-    monkeypatch.setattr(e.fish, "_rewrite_crystal_log", boom)
+    raw = open(e.fish.crystal_log_path, "rb").read()
+    monkeypatch.setattr("linafish.crystallizer_v3.os.replace", boom)
     with pytest.raises(OSError):
         e.name_speakers({ids(e)[SEED[0]]: "Ada"})
     assert e.fish.crystals[0].speaker is None
+    assert open(e.fish.crystal_log_path, "rb").read() == raw
+    assert not list(tmp_path.glob("*.names-tmp"))
+
+
+def lines(e):
+    return open(e.fish.crystal_log_path, "rb").read().split(b"\n")
+
+
+def name_first_after(tmp_path, change):
+    """A fish whose log was changed by hand, then its first crystal named: the lines before and after."""
+    e = fish(tmp_path)
+    i, before = e.fish.crystals[0].id, lines(e)
+    change(before)
+    open(e.fish.crystal_log_path, "wb").write(b"\n".join(before))
+    e = fish(tmp_path)
+    assert e.name_speakers({i: "Ada"})["named"] == 1
+    assert fish(tmp_path).fish.crystals[0].speaker == "Ada"
+    return before, lines(e)
+
+
+def test_a_line_the_loader_cannot_read_is_still_there(tmp_path):
+    bad = b'AAAAAIeJ6EFSohxAGW4O", "couplings": []}'
+    b, a = name_first_after(tmp_path, lambda x: x.insert(2, bad))
+    assert a[2] == bad and a[1:] == b[1:]
+
+
+def test_formation_on_disk_is_left_alone(tmp_path):
+    def change(x):
+        for n in range(4):
+            x[n] = json.dumps({**json.loads(x[n]), "formation": "OLD_LABEL"}).encode()
+    b, a = name_first_after(tmp_path, change)
+    assert a[1:] == b[1:] and json.loads(a[0])["formation"] == "OLD_LABEL"
+
+
+def test_text_the_loader_repairs_is_not_rewritten(tmp_path):
+    def change(x):
+        for n in (0, 1):
+            x[n] = json.dumps({**json.loads(x[n]), "text": "a broken \udc9d mark, here and kept"}).encode()
+    b, a = name_first_after(tmp_path, change)
+    assert a[1:] == b[1:] and json.loads(a[0])["text"] == "a broken \udc9d mark, here and kept"
+
+
+@pytest.mark.parametrize("line", [
+    '{"id": "a", "v": [1.50, 2e3], "t": "x, }\\" y"}\n', '{"id":"a","speaker":null,"z":{"speaker":"no"}}\r\n',
+    '  { "speaker" : "Old" , "id" : "a" }', '{"id": "a", "t": "bad \udc81 byte"}', '{}'])
+def test_only_the_one_key_moves(line):
+    from linafish.crystallizer_v3 import _set_top_key
+    out = _set_top_key(line, "speaker", "Zoë")
+    assert json.loads(out) == {**json.loads(line), "speaker": "Zoë"}
+    cut = out.replace(', "speaker": "Zoë"', "").replace('"speaker": "Zoë"', "").replace('"Zoë"', "")
+    assert cut in (line, line.replace("null", "", 1), line.replace('"Old"', ""))
+
+
+def test_an_id_the_log_does_not_hold_once_changes_nothing(tmp_path):
+    e = fish(tmp_path)
+    i, raw = e.fish.crystals[0].id, open(e.fish.crystal_log_path, "rb").read()
+    open(e.fish.crystal_log_path, "ab").write(raw.split(b"\n")[0] + b"\n")
+    raw = open(e.fish.crystal_log_path, "rb").read()
+    with pytest.raises(RuntimeError):
+        e.name_speakers({i: "Ada"})
+    assert e.fish.crystals[0].speaker is None and open(e.fish.crystal_log_path, "rb").read() == raw
 
 
 def test_eating_goes_on_after_naming(tmp_path):

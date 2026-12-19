@@ -255,7 +255,7 @@ class ConverseHandler(BaseHTTPRequestHandler):
                 return
             try:
                 result = self.engine.name_speakers(names, overwrite=body.get("overwrite") is True)
-            except ValueError as exc:
+            except (ValueError, RuntimeError) as exc:
                 self._respond(400, json.dumps({"error": str(exc)}), "application/json")
                 return
             self._respond(200, json.dumps(result), "application/json")

@@ -527,7 +527,8 @@ class FishEngine:
         """Say who spoke, on crystals the fish already holds (linafish#127).
 
         ``names`` is ``{crystal id: speaker}``. Only ``speaker`` changes: text, vector, source,
-        source_mind and ranking stay. Nothing is inferred; the caller decides each one.
+        source_mind and ranking stay, and on disk every other byte does. Nothing is inferred; the
+        caller decides each one.
         An existing speaker is left alone unless ``overwrite``.
 
         Returns ``{"named", "unchanged", "kept", "missing", "ambiguous"}``: the last three are
@@ -562,7 +563,7 @@ class FishEngine:
                 for c, _, speaker in changed:
                     c.speaker = speaker
                 try:
-                    self.fish._rewrite_crystal_log()
+                    self.fish.name_in_log({c.id: speaker for c, _, speaker in changed})
                 except BaseException:
                     for c, old, _ in changed:       # memory says what the file says
                         c.speaker = old
