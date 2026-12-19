@@ -191,7 +191,9 @@ class ConverseHandler(BaseHTTPRequestHandler):
                 source = c.get("source", "converse")
                 if text and len(text.strip()) > 10:
                     self.engine.eat(text, source=source, source_mind=source_mind,
-                                    speaker=c.get("speaker"))
+                                    speaker=c.get("speaker"),
+                                    episode_id=c.get("episode_id"), episode_seq=c.get("episode_seq"),
+                                    episode_kind=c.get("episode_kind"))
                     eaten += 1
             self._respond(200, json.dumps({
                 "accepted": eaten,
@@ -463,6 +465,9 @@ class ConverseHandler(BaseHTTPRequestHandler):
                 "keywords": c.keywords[:5] if c.keywords else [],
                 # absent travels as absent: no key, so the next fish cannot store a guess
                 **({"speaker": c.speaker} if getattr(c, "speaker", None) else {}),
+                # which turn it belongs to and its place in it: without these a pair is two strangers in the next fish
+                **{k: getattr(c, k) for k in ("episode_id", "episode_seq", "episode_kind")
+                   if getattr(c, k, None) is not None},
             })
 
         return results
