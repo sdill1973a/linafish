@@ -165,26 +165,37 @@ def pair_evidence(tokens, vectorizer):
 SPREAD_FLOOR = 0.25
 
 
+_LETTERS = bytes(c if 97 <= c <= 122 else 32 for c in range(256))     # everything that is not a-z becomes a space
+
+
 def recent_overlap(tokens, recent_texts):
     """Share of ``tokens`` held by the one recent text that holds the most of them, 0..1.
 
     ``tokens`` are already informative, so a text holds one exactly when the word appears in it as a whole
-    alpha run. Asking only that, instead of reducing every recent text to its full token set, gives the same
-    number: the cost used to follow everything eaten in the window (30,296 texts after one large feed: 0.9 s on
-    every taste, 0.07 s this way)."""
-    whole = {t: re.compile(rf"(?<![a-z]){re.escape(t)}(?![a-z])") for t in set(tokens)}
-    if not whole:
+    alpha run; no text needs its own informative set. Two ways to ask, same number. Measured on 30,296 recent
+    texts, where building the sets cost 0.9 s: looking for each word costs about 0.015 s a word, so it is the
+    quick way for a short question and the slow way for a long one (136 words, 1.8 s); splitting each text once
+    costs 0.25 s whatever the question."""
+    words = set(tokens)
+    if not words:
         return 0.0
     best = 0
+    if len(words) <= 16:
+        whole = {t: re.compile(rf"(?<![a-z]){re.escape(t)}(?![a-z])") for t in words}
+
+        def held(low):
+            near = [t for t in whole if t in low]
+            return sum(1 for t in near if whole[t].search(low)) if len(near) > best else 0
+    else:
+        wanted = {t.encode() for t in words}
+
+        def held(low):
+            return len(wanted.intersection(low.encode("ascii", "replace").translate(_LETTERS).split()))
     for text in recent_texts:
-        low = (text or "").lower()
-        near = [t for t in whole if t in low]
-        if len(near) <= best:
-            continue                        # cannot beat what is found
-        best = max(best, sum(1 for t in near if whole[t].search(low)))
-        if best == len(whole):
+        best = max(best, held((text or "").lower()))
+        if best == len(words):
             break
-    return best / len(whole)
+    return best / len(words)
 
 
 def verdict(text, vectorizer, recent_texts=None, gamma=None, gamma_floor=0.0,
