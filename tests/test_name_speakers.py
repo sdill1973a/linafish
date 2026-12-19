@@ -188,6 +188,30 @@ def test_the_server_with_no_token_fills_in_names_but_cannot_change_one(tmp_path)
         srv.shutdown()
 
 
+@pytest.mark.parametrize("caller, token, may", [
+    ("203.0.113.5", None, False), ("203.0.113.5", "s3", True), ("127.0.0.1", None, True), ("::ffff:127.0.0.1", None, True)])
+def test_converse_changes_a_name_only_for_a_token_or_this_machine(tmp_path, caller, token, may):
+    e = fish(tmp_path)
+    i = ids(e)[SEED[0]]
+    s, u = _serve(e)                                    # _serve lets every caller past the token check itself
+
+    def setup(self, _real=s.RequestHandlerClass.setup):
+        _real(self)
+        self.client_address = (caller, 5000)
+    s.RequestHandlerClass.setup, s.RequestHandlerClass.auth_token = setup, token
+    try:
+        assert _call(u + "/speakers", {"names": {i: "Ada"}})["named"] == 1      # a missing name: always
+        if may:
+            assert _call(u + "/speakers", {"names": {i: "Ben"}, "overwrite": True})["named"] == 1
+        else:
+            with pytest.raises(urllib.error.HTTPError) as err:
+                _call(u + "/speakers", {"names": {i: "Ben"}, "overwrite": True})
+            assert err.value.code == 403
+        assert fish(tmp_path).fish.crystals[0].speaker == ("Ben" if may else "Ada")
+    finally:
+        s.shutdown()
+
+
 def test_command_line(tmp_path):
     e = fish(tmp_path / "f")
     i = ids(e)[SEED[0]]

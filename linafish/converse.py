@@ -77,6 +77,12 @@ class ConverseHandler(BaseHTTPRequestHandler):
         self._respond(401, json.dumps({"error": "unauthorized"}), "application/json")
         return False
 
+    def _from_this_machine(self) -> bool:
+        """Is the caller on loopback? A proxy or an ssh forward on this machine looks local too: use a token there."""
+        import ipaddress
+        ip = ipaddress.ip_address(self.client_address[0].split("%")[0])
+        return (getattr(ip, "ipv4_mapped", None) or ip).is_loopback
+
     def do_GET(self):
         if not self._check_auth():
             return
@@ -249,6 +255,10 @@ class ConverseHandler(BaseHTTPRequestHandler):
         elif parsed.path == "/speakers":
             # {"names": {crystal id: speaker}, "overwrite": false} (linafish#127). A served fish
             # has one writer, so naming what it holds has to come through here.
+            # Filling in a missing name is open to whoever may eat. Changing one needs the token, or this machine.
+            if body.get("overwrite") and not (self.auth_token or self._from_this_machine()):
+                self._respond(403, json.dumps({"error": "overwrite needs a token (--token), or a caller on this machine"}), "application/json")
+                return
             names = body.get("names")
             if not isinstance(names, dict) or not names:
                 self._respond(400, json.dumps({"error": "names must be {crystal id: speaker}"}), "application/json")
