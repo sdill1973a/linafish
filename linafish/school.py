@@ -195,7 +195,7 @@ class School:
             commit_every_n_eats=self.commit_every_n_eats,
         )
 
-    def eat(self, text: str, source: str = "session") -> dict:
+    def eat(self, text: str, source: str = "session", speaker: Optional[str] = None) -> dict:
         """Feed text through the school. Central first, then all members.
 
         The central fish always eats. Each member's coupling math
@@ -207,7 +207,7 @@ class School:
             return {"central": {"crystals_added": 0}, "members": {}}
 
         # Central fish eats first — the permanent record
-        central_result = self.central.eat(text, source=source)
+        central_result = self.central.eat(text, source=source, speaker=speaker)
 
         # Each member gets offered the same text; a chartered member keeps only what touches its charter
         charters = self.charters()
@@ -221,7 +221,7 @@ class School:
                                         "skipped": "broad" if broad else "off-charter"}
                 continue
             try:
-                result = engine.eat(text, source=source)
+                result = engine.eat(text, source=source, speaker=speaker)
                 member_results[name] = result
             except Exception as e:
                 member_results[name] = {"error": str(e)}
@@ -231,7 +231,7 @@ class School:
             "members": member_results,
         }
 
-    def eat_path(self, path: Path, source: str = None) -> dict:
+    def eat_path(self, path: Path, source: str = None, speaker: Optional[str] = None) -> dict:
         """Feed a file or directory through the school."""
         from .ingest import ingest_directory, ingest_file, read_user_text
 
@@ -251,7 +251,7 @@ class School:
 
         for chunk in chunks:
             if chunk.text and len(chunk.text.strip()) > 10:
-                r = self.eat(chunk.text, source=src)
+                r = self.eat(chunk.text, source=src, speaker=speaker)
                 results["central"]["crystals_added"] += r["central"].get("crystals_added", 0)
                 for name in self.members:
                     if name in r["members"]:
@@ -327,7 +327,7 @@ class School:
                     terms = load_charter(member_dir)
                     if text and len(text.strip()) > 10 and (not terms or touches(terms, text)):
                         source = d.get("source", "refeed")
-                        engine.eat(text, source=f"refeed:{source}")
+                        engine.eat(text, source=f"refeed:{source}", speaker=d.get("speaker"))
                         fed += 1
                 except Exception:
                     pass

@@ -29,10 +29,11 @@ class FishListener:
     """Unified listener. Feeds any source through FishEngine or School."""
 
     def __init__(self, engine, min_length: int = 30, dedup_cap: int = 10000,
-                 school=None):
+                 school=None, speaker: str = None):
         self.engine = engine
         self.school = school  # When set, feed through school instead of engine
         self.min_length = min_length
+        self.speaker = speaker  # who is speaking on this stream, when the caller knows (linafish#125)
         self.running = False
         self._content_hashes = set()
         # The surprise gate lives in FishEngine.eat() (the resource, not this door), and the
@@ -57,8 +58,9 @@ class FishListener:
         print(f"\nListener shutting down... ({self._exchange_count} exchanges)")
         self.running = False
 
-    def _is_duplicate(self, text: str) -> bool:
-        h = hashlib.md5(text[:500].encode("utf-8", errors="replace")).hexdigest()
+    def _is_duplicate(self, text: str, speaker: str = None) -> bool:
+        key = text[:500] + (f"\x1f{speaker}" if speaker else "")
+        h = hashlib.md5(key.encode("utf-8", errors="replace")).hexdigest()
         if h in self._content_hashes:
             return True
         self._content_hashes.add(h)
@@ -79,6 +81,14 @@ class FishListener:
         except (json.JSONDecodeError, TypeError):
             pass
         return payload
+
+    def _extract_speaker(self, payload: str):
+        """Only a field named ``speaker``. ``from`` is who relayed it, which is not the same thing."""
+        try:
+            data = json.loads(payload)
+            return data.get("speaker") if isinstance(data, dict) else None
+        except (json.JSONDecodeError, TypeError):
+            return None
 
     def _check_formation_changes(self):
         """Print new or lost formations."""
@@ -111,8 +121,10 @@ class FishListener:
         channel = parts[1] if len(parts) >= 2 else "unknown"
         self.feed(payload, source=f"mqtt://{sender}/{channel}")
 
-    def feed(self, text: str, source: str = "listen"):
+    def feed(self, text: str, source: str = "listen", speaker: str = None):
         """Feed one text through the engine (or school if set)."""
+        from .crystallizer_v3 import clean_speaker
+        speaker = clean_speaker(speaker or self._extract_speaker(text) or self.speaker)
         text = self._extract_text(text)
         from .habituation import is_heartbeat
         if is_heartbeat(text):          # before the length floor: a pulse is refused AS a pulse, visibly
@@ -121,7 +133,7 @@ class FishListener:
             return
         if len(text) < self.min_length:
             return
-        if self._is_duplicate(text):
+        if self._is_duplicate(text, speaker):
             # Audible here too. This is the listener's OWN in-process hash set,
             # one layer above the engine's — and it used to swallow repeats
             # silently, so a feeder resending the same message inside one
@@ -134,7 +146,7 @@ class FishListener:
 
         if self.school:
             # School mode: feed all members
-            result = self.school.eat(text, source=source)
+            result = self.school.eat(text, source=source, speaker=speaker)
             central_added = result.get("central", {}).get("crystals_added", 0)
             member_grabs = [
                 name for name, mr in result.get("members", {}).items()
@@ -152,7 +164,7 @@ class FishListener:
                                   central.get("total_crystals", 0), 0)
         else:
             # Single engine mode (original behavior)
-            result = self.engine.eat(text, source=source)
+            result = self.engine.eat(text, source=source, speaker=speaker)
             added = result.get("crystals_added", 0)
             total = result.get("total_crystals", 0)
             fcount = result.get("formations", 0)
