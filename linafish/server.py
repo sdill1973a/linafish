@@ -71,6 +71,7 @@ def serve_fish(feed_path: Optional[Path] = None, state_dir: Optional[Path] = Non
                 "properties": {
                     "text": {"type": "string", "description": "The text to feed the fish."},
                     "source": {"type": "string", "description": "Label for source (e.g. 'email', 'journal').", "default": "session"},
+                    "speaker": {"type": "string", "description": "Whose words these are, if you know. Leave it out if you don't; never guess."},
                 },
                 "required": ["text"],
             },
@@ -116,7 +117,8 @@ def serve_fish(feed_path: Optional[Path] = None, state_dir: Optional[Path] = Non
 
     handlers = {
         "fish_pfc": _warm_boot,
-        "fish_eat": lambda args: json.dumps(engine.eat(args.get("text", ""), args.get("source", "session"))),
+        "fish_eat": lambda args: json.dumps(engine.eat(args.get("text", ""), args.get("source", "session"),
+                                                           speaker=args.get("speaker"))),
         "fish_taste": lambda args: engine.taste(args.get("text", ""), args.get("top", 5)),
         "fish_match": lambda args: engine.match(args.get("text", ""), args.get("top", 3)),
         "fish_health": lambda args: engine.health(),

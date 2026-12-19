@@ -190,7 +190,8 @@ class ConverseHandler(BaseHTTPRequestHandler):
                 source_mind = c.get("source_mind", c.get("from", "unknown"))
                 source = c.get("source", "converse")
                 if text and len(text.strip()) > 10:
-                    self.engine.eat(text, source=source, source_mind=source_mind)
+                    self.engine.eat(text, source=source, source_mind=source_mind,
+                                    speaker=c.get("speaker"))
                     eaten += 1
             self._respond(200, json.dumps({
                 "accepted": eaten,
@@ -218,6 +219,10 @@ class ConverseHandler(BaseHTTPRequestHandler):
                 episode_id=body.get("episode_id"),
                 episode_seq=body.get("episode_seq"),
                 episode_kind=body.get("episode_kind"),
+                speaker=body.get("speaker"),    # never defaulted: the mind that serves is not who spoke
+                # engine.eat's own opt-out, for a caller depositing on purpose: a transcript keeps
+                # an answer that repeats the question. Only a literal false turns the gate off.
+                admit=body.get("admit") is not False,
             )
             self._respond(200, json.dumps(result), "application/json")
 
@@ -456,6 +461,8 @@ class ConverseHandler(BaseHTTPRequestHandler):
                     (c.source or "").split(":")[0] if ":" in (c.source or "") else self.mind_name),
                 "ts": c.ts,
                 "keywords": c.keywords[:5] if c.keywords else [],
+                # absent travels as absent: no key, so the next fish cannot store a guess
+                **({"speaker": c.speaker} if getattr(c, "speaker", None) else {}),
             })
 
         return results

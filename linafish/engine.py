@@ -846,13 +846,14 @@ class FishEngine:
             protect=protected_vocab(),
         )
 
-    def _not_held(self, texts: List[str]) -> List[str]:
+    def _not_held(self, texts: List[str], speaker: Optional[str] = None) -> List[str]:
         """With dedupe on, drop texts the fish already holds: a duplicate must not feed the learner."""
         if not self.fish.dedupe:
             return texts
-        from .crystallizer_v3 import _content_hash, _scrub_unencodable
+        from .crystallizer_v3 import _content_hash, _scrub_unencodable, clean_speaker
+        speaker = clean_speaker(speaker)
         held = self.fish._seen_hashes
-        return [t for t in texts if _content_hash(_scrub_unencodable(t)) not in held]
+        return [t for t in texts if _content_hash(_scrub_unencodable(t), speaker) not in held]
 
     def _has_basis(self) -> bool:
         return bool(self.fish.frozen and self.fish.vocab)
@@ -2433,7 +2434,8 @@ class FishEngine:
             episode_seq: Optional[int] = None,
             episode_kind: Optional[str] = None,
             source_mind: Optional[str] = None,
-            admit: bool = True) -> dict:
+            admit: bool = True,
+            speaker: Optional[str] = None) -> dict:
         """Feed text to the fish. Two-phase: learn then crystallize.
 
         If this is the first eat and assessment is available, runs
@@ -2510,8 +2512,8 @@ class FishEngine:
 
             # A duplicate must not feed the learner or open a drift check (dedupe is B's invariant).
             if self.fish.dedupe:
-                from .crystallizer_v3 import _content_hash, _scrub_unencodable
-                if _content_hash(_scrub_unencodable(text)) in self.fish._seen_hashes:
+                from .crystallizer_v3 import _content_hash, _scrub_unencodable, clean_speaker
+                if _content_hash(_scrub_unencodable(text), clean_speaker(speaker)) in self.fish._seen_hashes:
                     return {"crystals_added": 0, "total_crystals": len(self.fish.crystals),
                             "reason": "duplicate"}
 
@@ -2525,6 +2527,7 @@ class FishEngine:
             prev_count = len(self.fish.crystals)
             crystal = self.fish.crystallize_text(text, source=source,
                                                  source_mind=source_mind,
+                                                 speaker=speaker,
                                                  chain_id=chain_id,
                                                  chain_seq=chain_seq,
                                                  chain_created_at=chain_created_at,
@@ -2592,6 +2595,7 @@ class FishEngine:
         save_every: Optional[int] = None,
         commit: bool = False,
         source: str = "batch",
+        speaker: Optional[str] = None,
     ) -> dict:
         """Ingest a batch of texts in one pass — the fast path.
 
@@ -2629,6 +2633,8 @@ class FishEngine:
             source: default source tag applied to every text in the
                 batch. Use ``eat()`` per-text if you need distinct
                 provenance per document.
+            speaker: who said every text in the batch (linafish#125).
+                None = nobody said; use ``eat()`` per-text when they differ.
 
         Raises:
             TypeError: if ``texts`` contains any non-string entry.
@@ -2677,7 +2683,7 @@ class FishEngine:
             self.pre_assess(valid)
 
         # Phase 1: Learn co-occurrence once across the full batch
-        self.fish.learn(self._not_held(valid))
+        self.fish.learn(self._not_held(valid, speaker))
 
         # Phase 2: first election once (a fish with no axes yet); an existing basis is kept for the
         # whole batch and the drift check runs ONCE after the loop.
@@ -2697,7 +2703,7 @@ class FishEngine:
         try:
             for i, text in enumerate(valid):
                 before = len(self.fish.crystals)
-                crystal = self.fish.crystallize_text(text, source=source)
+                crystal = self.fish.crystallize_text(text, source=source, speaker=speaker)
                 if not crystal and getattr(self.fish, "_last_skip_reason", None) == "duplicate":
                     skipped_duplicates += 1
                 if crystal:
@@ -2746,7 +2752,7 @@ class FishEngine:
     # EAT_PATH — batch directory
     # -------------------------------------------------------------------
 
-    def eat_path(self, path: Path) -> dict:
+    def eat_path(self, path: Path, speaker: Optional[str] = None) -> dict:
         """Ingest a file or directory. Learn everything first, then crystallize.
 
         Assessment integration:
@@ -2788,7 +2794,7 @@ class FishEngine:
 
         # Phase 1: Learn all texts (build co-occurrence stats)
         import logging as _log; _log.getLogger(__name__).debug(f"Learning {total} documents...")
-        self.fish.learn(self._not_held(texts))
+        self.fish.learn(self._not_held(texts, speaker))
 
         # Phase 2: Freeze with assessment-informed d and seeds
         # seed_terms/seed_weight kept defined here for the seed_label log
@@ -2813,7 +2819,7 @@ class FishEngine:
         new_crystals = []
         skipped_duplicates = 0
         for i, text in enumerate(texts):
-            c = self.fish.crystallize_text(text, source=source_name)
+            c = self.fish.crystallize_text(text, source=source_name, speaker=speaker)
             if c:
                 new_crystals.append(c)
             elif getattr(self.fish, "_last_skip_reason", None) == "duplicate":
@@ -3563,6 +3569,7 @@ class FishEngine:
         for i, s in ranked:
             c = self.fish.crystals[i]
             matches.append({"id": c.id, "text": c.text or "", "source": c.source or "", "ts": c.ts or "",
+                            "speaker": c.speaker or "unknown",
                             "relevance": round(float(s / best), 4) if best else 0.0,
                             "keywords": list(c.keywords) if c.keywords else []})
             top_ids.add(c.id)
@@ -3599,6 +3606,7 @@ class FishEngine:
                         "text": str,
                         "source": str,
                         "ts": str,
+                        "speaker": str,        # who said it; "unknown" when nobody said
                         "relevance": float,    # gamma score, 0..1
                         "keywords": [str, ...],
                     },
@@ -3686,6 +3694,7 @@ class FishEngine:
                 "text": c.text or "",
                 "source": c.source or "",
                 "ts": c.ts or "",
+                "speaker": c.speaker or "unknown",
                 "relevance": round(float(g), 4),
                 "keywords": list(c.keywords) if c.keywords else [],
             })
@@ -3751,7 +3760,7 @@ class FishEngine:
             # then whatever trails; body starts on the next indented line.
             results.append(
                 f"[{m['relevance']:.3f}] src={m['source']} | "
-                f"ts={m['ts']} | {mk}"
+                f"ts={m['ts']} | speaker={m['speaker']} | {mk}"
             )
             results.append(f"  {m['text'][:200]}\n")
 

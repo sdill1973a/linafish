@@ -178,6 +178,10 @@ class Crystal:
     # None on every crystal predating the field — backward compatible; read
     # paths fall back to the legacy prefix decode, unchanged.
     source_mind: Optional[str] = None
+    # WHO SAID IT (linafish#125). Not source_mind: that is who FED the crystal in, and it
+    # feeds trust weight; this is whose words they are, and nothing ranks by it. Set only by
+    # the caller. None = nobody said, shown as "unknown"; never inferred, never defaulted.
+    speaker: Optional[str] = None
     # Origin provenance (v1.2 seed #6, "crystal zero"). Default False —
     # backward compatible for every crystal that predates this field.
     # True only on the one origin/"crystal zero" record a fish may carry
@@ -206,6 +210,8 @@ class Crystal:
         d.pop("resonance", None)
         if d.get("source_mind") is None:
             d.pop("source_mind", None)  # legacy-shaped record when absent
+        if d.get("speaker") is None:
+            d.pop("speaker", None)      # same: an old record keeps its old shape
         vec = d.pop("mi_vector", None)
         if vec:
             d["miv_b32"] = _pack_vec(vec)
@@ -481,7 +487,14 @@ def _acquire_lock(lock_path: str, timeout: float = 5.0) -> None:
             time.sleep(0.05)
 
 
-def _content_hash(text: str) -> str:
+def clean_speaker(speaker) -> Optional[str]:
+    """A name, or None. Blank and "unknown" both mean nobody said, so a fish that reads
+    another fish's "unknown" does not store it as a person."""
+    name = _scrub_unencodable(str(speaker)).strip() if speaker is not None else ""
+    return None if not name or name.lower() == "unknown" else name
+
+
+def _content_hash(text: str, speaker: Optional[str] = None) -> str:
     """Return a stable short hash of ``text`` for content-dedup lookups.
 
     md5 is used for speed, not cryptographic strength — this is a
@@ -515,6 +528,10 @@ def _content_hash(text: str) -> str:
     ``_scrub_unencodable`` at the crystallize boundary) — this arm is
     the repair path for logs written before that gate existed.
     """
+    # The same words from two people are two events. With no speaker the hash is exactly
+    # what it always was, so an old fish does not re-eat what it holds.
+    if speaker:
+        text = f"{text}\x1f{speaker}"
     return hashlib.md5(text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
@@ -1638,7 +1655,8 @@ def crystallize(text: str, vectorizer: MIVectorizer,
                 episode_id: Optional[str] = None,
                 episode_seq: Optional[int] = None,
                 episode_kind: Optional[str] = None,
-                source_mind: Optional[str] = None) -> Crystal:
+                source_mind: Optional[str] = None,
+                speaker: Optional[str] = None) -> Crystal:
     """Create a crystal from text using MI × ache vectorization + cognitive parse.
 
     This is the v3 replacement for v1's keyword-based crystallize().
@@ -1739,6 +1757,7 @@ def crystallize(text: str, vectorizer: MIVectorizer,
         episode_seq=episode_seq,
         episode_kind=episode_kind,
         source_mind=source_mind,
+        speaker=clean_speaker(speaker),
     )
 
 
@@ -2029,6 +2048,7 @@ class UniversalFish:
                             episode_seq=d.get('episode_seq'),
                             episode_kind=d.get('episode_kind'),
                             source_mind=d.get('source_mind'),
+                            speaker=d.get('speaker'),
                             protected=d.get('protected', False) or False,
                         )
                         # resonance is a runtime alias for mi_vector (six
@@ -2071,7 +2091,7 @@ class UniversalFish:
         # O(n) one-time if dedup is on, then O(1) per crystallize check.
         if self.dedupe:
             self._seen_hashes = {
-                _content_hash(c.text) for c in self.crystals if c.text
+                _content_hash(c.text, c.speaker) for c in self.crystals if c.text
             }
 
     # ---- light vectors: the sidecar --------------------------------------------------------------------------------
@@ -2321,7 +2341,8 @@ class UniversalFish:
                          episode_id: Optional[str] = None,
                          episode_seq: Optional[int] = None,
                          episode_kind: Optional[str] = None,
-                         source_mind: Optional[str] = None) -> Optional[Crystal]:
+                         source_mind: Optional[str] = None,
+                         speaker: Optional[str] = None) -> Optional[Crystal]:
         """Crystallize a single text against frozen statistics.
 
         If not frozen, queues to pending instead.
@@ -2352,6 +2373,7 @@ class UniversalFish:
         # Crystal, so it is the one place the gate belongs — before the
         # hash, before the pending queue, before persistence.
         text = _scrub_unencodable(text)
+        speaker = clean_speaker(speaker)
 
         # Dedup: compute the hash once, check the seen set, remember
         # the value for the success-path add below. The add is
@@ -2362,7 +2384,7 @@ class UniversalFish:
         text_hash: Optional[str] = None
         self._last_skip_reason = None      # stale reasons are worse than none
         if self.dedupe:
-            text_hash = _content_hash(text)
+            text_hash = _content_hash(text, speaker)
             if text_hash in self._seen_hashes:
                 # Record WHY this returned nothing. `None` alone forced callers
                 # to guess a reason, and the listener guessed "already eaten"
@@ -2388,6 +2410,8 @@ class UniversalFish:
                 pending_record['episode_seq'] = episode_seq
             if episode_kind is not None:
                 pending_record['episode_kind'] = episode_kind
+            if speaker is not None:
+                pending_record['speaker'] = speaker
             self.pending.append(pending_record)
             self._flush_pending()
             # Persistence committed — NOW it's safe to record the
@@ -2404,7 +2428,8 @@ class UniversalFish:
                              chain_created_at=chain_created_at,
                              chain_prev_hash=chain_prev_hash,
                              episode_id=episode_id, episode_seq=episode_seq,
-                             episode_kind=episode_kind, source_mind=source_mind)
+                             episode_kind=episode_kind, source_mind=source_mind,
+                             speaker=speaker)
         crystal.resonance = crystal.mi_vector  # formation compat
 
         # v0.4: Metabolic digestion — enrich the crystal

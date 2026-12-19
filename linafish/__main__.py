@@ -93,7 +93,7 @@ def cmd_eat(args):
                         name=name,
                         dedupe=dedupe,  # same default as listen; read-only verbs don't pay for it
                         git_autocommit=True)  # one eat, one commit — the interactive contract (review R2)
-    result = engine.eat_path(source)
+    result = engine.eat_path(source, speaker=getattr(args, "speaker", None))
 
     if not engine.fish.crystals:
         print("No content found.")
@@ -1093,7 +1093,7 @@ def cmd_school(args):
 
         if target_path.exists():
             print(f"Feeding {target_path} through school...")
-            result = school.eat_path(target_path, source=args.source)
+            result = school.eat_path(target_path, source=args.source, speaker=getattr(args, "speaker", None))
             print(f"  Central: +{result['central']['crystals_added']} crystals "
                   f"({result['central'].get('total_crystals', '?')} total)")
             for name, mr in result["members"].items():
@@ -1102,7 +1102,7 @@ def cmd_school(args):
                 print(f"  {name}: +{added} crystals ({total} total)")
         else:
             # Treat as raw text
-            result = school.eat(target, source=args.source)
+            result = school.eat(target, source=args.source, speaker=getattr(args, "speaker", None))
             print(f"  Central: +{result['central'].get('crystals_added', 0)}")
             for name, mr in result["members"].items():
                 added = mr.get("crystals_added", 0)
@@ -1909,7 +1909,7 @@ def cmd_listen(args):
                             git_autocommit=False, dedupe=dedupe)
             print(f"  School mode: feeding {len(school.members)} members", file=sys.stderr)
 
-    listener = FishListener(engine, school=school)
+    listener = FishListener(engine, school=school, speaker=getattr(args, "speaker", None))
 
     def _seal(reason: str = "listen session"):
         """The single commit this stream is allowed. Runs on every exit path
@@ -3521,6 +3521,7 @@ def main():
     eat_p.add_argument("--hint", help="Context hint (no-op since v3 MIVectorizer; accepted so old scripts do not break)")
     eat_p.add_argument("--vocab", type=_user_path, help="Path to domain vocabulary JSON (no-op since v3 MIVectorizer; accepted so old scripts do not break)")
     eat_p.add_argument("--state-dir", help="Fish state directory (default ~/.linafish)")
+    eat_p.add_argument("--speaker", help="Who said it, kept on every crystal (default: unknown)")
     eat_p.add_argument("--allow-duplicates", action="store_true",
                        help="Re-eat byte-identical text (default: skip it, and say so)")
 
@@ -3671,6 +3672,7 @@ def main():
     listen_p.add_argument("-n", "--name", default="linafish", help="Fish name")
     listen_p.add_argument("--state-dir", type=_user_path, help="State directory")
     listen_p.add_argument("--interval", type=int, default=30, help="Folder check interval in seconds")
+    listen_p.add_argument("--speaker", help="Who said it, kept on every crystal (default: unknown)")
     listen_p.add_argument("--school", action="store_true", help="Feed through school (all members eat)")
     listen_p.add_argument("--allow-duplicates", action="store_true",
                           help="Re-eat byte-identical text (default: skip it, and say so)")
@@ -3773,6 +3775,7 @@ def main():
     school_p.add_argument("--central-dir", type=_user_path, help="Central fish state dir (default: ~/.linafish/)")
     school_p.add_argument("--manifest", type=_user_path, help="Path to school.json manifest")
     school_p.add_argument("--source", default="session", help="Source label for eat")
+    school_p.add_argument("--speaker", help="Who said it, kept on every crystal (default: unknown)")
     school_p.add_argument("-d", type=float, default=4.0, help="d value for add (default: 4.0)")
     school_p.add_argument("--centroid", action="store_true", help="Enable centroid subtraction for add")
     school_p.add_argument("--min-gamma", type=float, default=None, help="Min gamma override for add")

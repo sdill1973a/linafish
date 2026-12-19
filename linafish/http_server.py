@@ -285,7 +285,9 @@ class FishHandler(BaseHTTPRequestHandler):
             result = self.engine.eat(text, source=source,
                                      chain_id=chain_id, chain_seq=chain_seq,
                                      chain_created_at=chain_created_at,
-                                     chain_prev_hash=chain_prev_hash)
+                                     chain_prev_hash=chain_prev_hash,
+                                     speaker=body.get("speaker"),
+                                     admit=body.get("admit") is not False)
             self._respond(200, json.dumps(result), content_type="application/json")
 
         elif self.path == "/taste":
