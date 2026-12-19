@@ -3548,7 +3548,8 @@ class FishEngine:
     def _taste_sparse_raw(self, text: str, top: int = 5,
                           no_heat: bool | None = None) -> dict:
         """``taste_dict`` over the sparse key: same schema, same terminal reasons. ``relevance`` is the BM25 score
-        scaled by the best hit (1.0 = best), ``match_count`` is the number of crystals sharing a known term.
+        scaled by the best hit (1.0 = best, always, even for a question about nothing here; ``loudness`` is the number
+        that is not scaled, see ``SparseIndex.loudness``), ``match_count`` is the number of crystals sharing a known term.
         ``grounding`` is the same composition verdict as the dense route (pair evidence from the vectorizer, which does
         not depend on how the hits were ranked), with gamma = the dense similarity of the query probe to the top
         sparse hit, and ``route: "sparse"`` so a reader can tell which key answered. Until 2026-10-18 this was
@@ -3576,7 +3577,8 @@ class FishEngine:
         self._record_feedback_hits(top_ids, no_heat=no_heat)
         grounding = self._sparse_grounding(text, ranked)
         out = {"ok": True, "query_keywords": terms[:8], "match_count": idx.candidates(text),
-               "total_crystals": total, "matches": matches, "grounding": grounding}
+               "total_crystals": total, "matches": matches, "grounding": grounding,
+               "loudness": idx.loudness(text, lambda i: self.fish.crystals[i].text)}
         if grounding.get("band") == "error":
             out["probe_error"] = grounding.get("error")
         return out
@@ -3751,6 +3753,11 @@ class FishEngine:
             f"Matches: {result['match_count']} from "
             f"{result['total_crystals']} crystals\n"
         )
+
+        loud = result.get("loudness")
+        if loud:
+            results.append(f"Loudness: {loud['share']:.2f} of the question found together in one memory"
+                           + (" (a long question: a low number says little)\n" if loud["long"] else "\n"))
 
         for m in result["matches"]:
             mk = ', '.join(m["keywords"]) if m["keywords"] else 'no keywords'

@@ -15,6 +15,7 @@ Pure Python by design: postings are ``array('I')`` doc ids + ``array('H')`` term
 """
 from __future__ import annotations
 
+import heapq
 import math
 import re
 from array import array
@@ -135,3 +136,50 @@ class SparseIndex:
         for term in self.query_terms(text):
             s.update(self._postings(term)[0])
         return len(s)
+
+    def loudness(self, text: str, text_of: Callable[[int], str], window: int = 40, look: int = 300) -> Optional[dict]:
+        """How much of the question one memory really holds, 0..1, NOT scaled to the best hit.
+
+        ``relevance`` on this route is the BM25 score over the best hit's, so the best hit is always 1.0, for a
+        question about nothing in the fish as much as for a true one. This is the other number: of the question's
+        informative weight (idf; a word the fish never saw weighs the most), the share found together inside one
+        ``window``-word stretch of one memory.
+
+        ``long`` is True past 8 distinct words. Then a low share says little: that many words seldom fit one stretch,
+        and real questions about things the fish does hold come out low. It also cannot see the same thing said in
+        other words. So a low number means "not in these words", never "not here".
+
+        ``look`` bounds the work: only the documents that could score highest are read (on a 28K fish 300 and 1500 fell on
+        the same side of 0.55 for 455 of 457 questions, at half the worst-case time). None when there is nothing
+        to judge (no words, an empty index)."""
+        words = set(self.tokenize(text or ""))
+        if not words or not self.n_docs:
+            return None
+        unseen = math.log(1.0 + (self.n_docs + 0.5) / 0.5)
+        w = {t: (self.idf(t) if t in self else unseen) for t in words}
+        total = sum(w.values())
+        if total <= 0:
+            return None
+        most: Dict[int, float] = {}
+        for t in words:
+            for i in self._postings(t)[0]:
+                most[i] = most.get(i, 0.0) + w[t]
+        best = 0.0
+        for i in heapq.nlargest(look, most, key=most.__getitem__):
+            if most[i] <= best:
+                break                       # nothing further down can beat what is found
+            at = [(n, t) for n, t in enumerate(self.tokenize(text_of(i) or "")) if t in words]
+            count: Dict[str, int] = {}
+            here, lo = 0.0, 0
+            for n, t in at:
+                if not count.get(t):
+                    here += w[t]
+                count[t] = count.get(t, 0) + 1
+                while n - at[lo][0] >= window:
+                    u = at[lo][1]
+                    count[u] -= 1
+                    if not count[u]:
+                        here -= w[u]
+                    lo += 1
+                best = max(best, here)
+        return {"share": round(min(best / total, 1.0), 4), "words": len(words), "long": len(words) > 8}
