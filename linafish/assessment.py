@@ -137,11 +137,11 @@ class FormativeResult:
     """Per-term change in frequency rank. Positive = gained prominence.
     Negative = faded. Large drift = the corpus is shifting."""
 
-    r_n_delta: float
-    """Change in compression efficiency. Positive = fish is compressing
-    better (more crystals per formation, tighter coupling).
-    Negative = fish is fragmenting (more formations, looser coupling).
-    Measured as: (crystals/formations)_now - (crystals/formations)_prev."""
+    crystals_per_formation_delta: float
+    """Change in crystals per formation: (crystals/formations)_now - (crystals/formations)_prev.
+    Positive = more crystals to each formation. Negative = more, smaller formations.
+    Not the change in R(n), which is the share of crystals that couple. It was
+    called ``r_n_delta`` and logged beside ``r_n`` until #41."""
 
     recommendations: Dict[str, float]
     """Adjusted seed_weights for next cycle. The formative assessment
@@ -594,8 +594,8 @@ class FormativeAssessment:
         # --- Vocabulary drift ---
         vocab_drift = self._compute_vocab_drift()
 
-        # --- Compression efficiency delta ---
-        r_n_delta = self._compute_r_n_delta()
+        # --- Crystals per formation, change ---
+        crystals_per_formation_delta = self._compute_crystals_per_formation_delta()
 
         # --- Build recommendations ---
         recommendations = self._build_recommendations(
@@ -607,7 +607,7 @@ class FormativeAssessment:
             formations_dissolved=formations_dissolved,
             formations_emerged=formations_emerged,
             vocab_drift=vocab_drift,
-            r_n_delta=r_n_delta,
+            crystals_per_formation_delta=crystals_per_formation_delta,
             recommendations=recommendations,
         )
 
@@ -646,15 +646,8 @@ class FormativeAssessment:
         # Sort by absolute magnitude
         return dict(sorted(drift.items(), key=lambda x: abs(x[1]), reverse=True)[:50])
 
-    def _compute_r_n_delta(self) -> float:
-        """Change in compression efficiency between snapshots.
-
-        Compression efficiency = crystals per formation.
-        Higher = tighter formations (more learning per concept).
-        Lower = more fragmentation.
-
-        Returns the delta: positive = improvement, negative = degradation.
-        """
+    def _compute_crystals_per_formation_delta(self) -> float:
+        """Change in crystals per formation between snapshots."""
         prev_crystals = self.previous.get("crystal_count", 0)
         prev_formations = self.previous.get("formation_count", 0)
         curr_crystals = self.current.get("crystal_count", 0)

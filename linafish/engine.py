@@ -782,8 +782,9 @@ class FishEngine:
                 log_entry["dissolved"] = result.formations_dissolved
             if result.formations_emerged is not None:
                 log_entry["emerged"] = result.formations_emerged
-            if result.r_n_delta is not None:
-                log_entry["r_n_delta"] = result.r_n_delta
+            if result.crystals_per_formation_delta is not None:
+                # Not the change in "r_n" above, so not named as if it were (#41).
+                log_entry["crystals_per_formation_delta"] = result.crystals_per_formation_delta
             if result.vocab_drift:
                 log_entry["vocab_drift_top5"] = dict(
                     list(result.vocab_drift.items())[:5]
