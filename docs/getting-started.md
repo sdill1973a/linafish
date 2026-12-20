@@ -136,8 +136,9 @@ If someone else wrote it, say who the first time you feed it:
 linafish eat letter.txt -n my-writing --speaker Maria
 ```
 
-The name is kept on every memory from that file, and `taste` shows it. Nothing
-is guessed: without it, the speaker reads `unknown`. To name memories the fish
+The name is kept on every memory from that file. A running server (section 7)
+shows it when you `taste`; the `recall` command does not show it yet. Nothing is
+guessed: without it, the speaker reads `unknown`. To name memories the fish
 already holds, don't feed the file again, because a name makes it a different
 memory and you'd have both. Put `<crystal id><TAB><name>` on each line of a file
 and run `linafish speakers names.txt -n my-writing`.

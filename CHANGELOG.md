@@ -15,7 +15,7 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 ### Added
 
 - A crystal can record who said it. Pass `--speaker NAME` to `eat`, `listen` or `school eat`, or `speaker` over HTTP, MCP or
-  Python. Nothing guesses it: if you don't say, it reads `unknown`. `taste` shows it. (#125)
+  Python. Nothing guesses it: if you don't say, it reads `unknown`. A server's `taste` shows it; `recall` does not yet. (#125)
 - `linafish speakers FILE` names who said it on crystals a fish already holds, one `id<TAB>speaker` a line. For a served
   fish, use `POST /speakers`. A name already there is kept unless you ask to overwrite it. (#127)
 - `GET /crystals` hands out `episode_id`, `episode_seq` and `episode_kind`, and `POST` stores them, so a question and its
