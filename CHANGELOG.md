@@ -22,6 +22,8 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 - `LINAFISH_MAX_CRYSTALS` was ignored by `linafish eat` and by batches, which could grow a fish past its limit. They now
   stop there and say how many passages were refused. `eat` exits with an error when the limit kept everything out.
+- `go` on 200 or more passages ignored the limit too, and on fewer it called refused passages "already held". It now keeps to
+  the limit and counts refused, already held and not kept apart.
 
 ## [2.5.3] - 2026-12-11
 

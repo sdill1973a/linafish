@@ -98,3 +98,30 @@ def test_batches_stop_at_the_ceiling_too(tmp_path):
     assert r["crystals_added"] == 3 and r["refused_at_ceiling"] == 1 and len(e.fish.crystals) == 3
     r = e.eat_many(TEXTS[:2])
     assert r["crystals_added"] == 0 and r["refused_at_ceiling"] == 2
+
+
+def _go(monkeypatch, capsys, src, fish):
+    from linafish.quickstart import go
+    go(source=str(src), name="t", state_dir=str(fish), serve=False)
+    out = capsys.readouterr().out
+    return out, len((fish / "t_crystals.jsonl").read_text(encoding="utf-8").splitlines())
+
+
+@pytest.mark.parametrize("n", [4, 230])            # one at a time, and the batch path from 200 up
+def test_go_tells_refused_from_already_held(tmp_path, monkeypatch, capsys, n):
+    src, fish = tmp_path / "src", tmp_path / "fish"
+    src.mkdir()
+    for i in range(n):
+        (src / f"{i:03}.txt").write_text(f"Letter {i}: " + TEXTS[i % 4] + f" It was day {i} of the {i * 7} we counted.",
+                                         encoding="utf-8")
+    monkeypatch.setenv("LINAFISH_MAX_CRYSTALS", "3")
+    out, held = _go(monkeypatch, capsys, src, fish)
+    assert held == 3 and "3 new passages added; 0 already held" in out
+    assert f"{n - 3} passages REFUSED" in out
+    out, held = _go(monkeypatch, capsys, src, fish)     # full from the start
+    assert held == 3 and "Nothing new" not in out and f"{n} passages REFUSED" in out
+    monkeypatch.delenv("LINAFISH_MAX_CRYSTALS")
+    out, held = _go(monkeypatch, capsys, src, fish)     # limit lifted: the refused ones come in
+    assert held == n and f"{n - 3} new passages added; 3 already held" in out
+    out, _ = _go(monkeypatch, capsys, src, fish)
+    assert f"Nothing new — all {n} passages" in out
