@@ -207,6 +207,9 @@ class FishEngine:
         # 2.5 basis/drift knobs (second-eat burial). kwarg > env > default.
         self.revec_sync_max = _knob(revec_sync_max, "LINAFISH_REVEC_SYNC_MAX", 2000, int)
         self.drift_min_docs = _knob(drift_min_docs, "LINAFISH_DRIFT_MIN_DOCS", 8, int)
+        # Millions of characters of crystal text up to which taste looks for quotes (#87). It reads
+        # all of it on each ask. 0 turns the rule off; a large number keeps it on for any fish.
+        self.quote_max_mb = _knob(None, "LINAFISH_QUOTE_MAX_MB", 40.0, float)
         self.drift_min_frac = _knob(drift_min_frac, "LINAFISH_DRIFT_MIN_FRAC", 0.05, float)
         self.drift_sample = _knob(drift_sample, "LINAFISH_DRIFT_SAMPLE", 16, int)
         self.drift_novel = _knob(drift_novel, "LINAFISH_DRIFT_NOVEL", DRIFT_NOVEL_DEFAULT, float)
@@ -369,6 +372,7 @@ class FishEngine:
         # First and only load — against name-scoped paths, never
         # against the shared defaults.
         self.fish._load_state()
+        self._check_in_step()
 
         # living_vocab: durable per-fish append-only-growth mode. The
         # kwarg can turn it ON (and it persists via _save_state); it
@@ -522,6 +526,57 @@ class FishEngine:
             if c.source == ORIGIN_SOURCE:
                 return c
         return None
+
+    def name_speakers(self, names: Dict[str, str], overwrite: bool = False) -> dict:
+        """Say who spoke, on crystals the fish already holds (linafish#127).
+
+        ``names`` is ``{crystal id: speaker}``. Only ``speaker`` changes: text, vector, source,
+        source_mind and ranking stay, and on disk every other byte does. Nothing is inferred; the
+        caller decides each one.
+        An existing speaker is left alone unless ``overwrite``.
+
+        Returns ``{"named", "unchanged", "kept", "missing", "ambiguous"}``: the last three are
+        lists of ids. ``kept`` already had another speaker; ``missing`` is not in this fish;
+        ``ambiguous`` is an id more than one crystal carries, so none of them is touched.
+        """
+        from .crystallizer_v3 import _content_hash, clean_speaker
+        out = {"named": 0, "unchanged": 0, "kept": [], "missing": [], "ambiguous": []}
+        wanted = {str(i): clean_speaker(s) for i, s in names.items()}
+        blank = sorted(i for i, s in wanted.items() if s is None)
+        if blank:
+            raise ValueError(f"no speaker given for {len(blank)} id(s), first: {blank[0]!r}")
+        with self._eat_lock:
+            held: Dict[str, list] = {}
+            for c in self.fish.crystals:
+                if c.id in wanted:
+                    held.setdefault(c.id, []).append(c)
+            changed = []
+            for cid, speaker in wanted.items():
+                found = held.get(cid, [])
+                if not found:
+                    out["missing"].append(cid)
+                elif len(found) > 1:
+                    out["ambiguous"].append(cid)
+                elif found[0].speaker == speaker:
+                    out["unchanged"] += 1
+                elif found[0].speaker and not overwrite:
+                    out["kept"].append(cid)
+                else:
+                    changed.append((found[0], found[0].speaker, speaker))
+            if changed:
+                for c, _, speaker in changed:
+                    c.speaker = speaker
+                try:
+                    self.fish.name_in_log({c.id: speaker for c, _, speaker in changed})
+                except BaseException:
+                    for c, old, _ in changed:       # memory says what the file says
+                        c.speaker = old
+                    raise
+                if self.fish.dedupe:
+                    self.fish._seen_hashes = {
+                        _content_hash(c.text, c.speaker) for c in self.fish.crystals if c.text}
+            out["named"] = len(changed)
+        return out
 
     def set_origin(self, built_by: str, why: str = "", holds: str = "",
                     when: Optional[str] = None) -> Crystal:
@@ -903,6 +958,39 @@ class FishEngine:
                 "stale": bool(f.vectors_stale), "drift": drift, "reason": reason, "failed": failed,
                 "crystals_revectorized": done}
 
+    OUT_OF_STEP = "stored vectors do not match the basis"
+
+    def _check_in_step(self, sample: int = 20, least: int = 5, floor: float = 0.9) -> None:
+        """On load: are the stored vectors really in this fish's own basis? (#138)
+
+        Every other path sets ``vectors_stale`` where the basis changes. A fish that was already
+        out of step when it was opened had nothing to set it: it reported healthy while taste
+        gave nearly the same crystals to any question. So measure it: vectorize a few stored
+        texts again in the basis and compare with what is stored. In step, gamma is 1.0.
+
+        Marks in memory only, never rewrites. Too few crystals to judge: no mark.
+        """
+        f = self.fish
+        if f.vectors_stale or not self._has_basis():
+            return
+        cs = [c for c in f.crystals
+              if c.text and c.source != ORIGIN_SOURCE and c.mi_vector and any(c.mi_vector)]
+        step = max(1, len(cs) // sample)
+        gammas = []
+        for c in cs[::step][:sample]:
+            try:
+                fresh = f.vectorizer.mi_ache_vector(c.text, f.vocab)
+                # All zeros against a stored vector that is not: the basis knows none of it
+                # (an empty basis does this to every text). That is 0.0, not "cannot say".
+                gammas.append(float(gamma(c.mi_vector, fresh)) if any(fresh) else 0.0)
+            except Exception:
+                continue
+        if len(gammas) < least:
+            return
+        mid = sorted(gammas)[len(gammas) // 2]
+        if mid < floor:
+            f.vectors_stale = self._stale_record(self.OUT_OF_STEP, round(mid, 4))
+
     def _stale_record(self, reason: str, drift: Optional[float]) -> dict:
         from datetime import datetime, timezone
         return {"since_epoch": self.fish.epoch, "reason": reason,
@@ -934,7 +1022,8 @@ class FishEngine:
         """
         import math
         f = self.fish
-        if f.vectors_stale:
+        if f.vectors_stale and not (f.vectors_stale.get("reason") == self.OUT_OF_STEP
+                                    and len(f.crystals) < self.revec_sync_max):
             return None          # the answer is already known and already told
         live, basis = f.live_vectorizer, f.vectorizer
         last = f.last_drift_check_docs if f.last_drift_check_docs is not None else basis.doc_count
@@ -3510,7 +3599,47 @@ class FishEngine:
         with self._sparse_lock:
             return self._sparse_index_locked()
 
-    def _sparse_index_locked(self) -> SparseIndex:
+    INDEX_READ_MB = 3            # most text one ask reads after the index has narrowed it down
+    INDEX_LAG = 1000             # crystals an ask will add to the index itself; further behind, a thread does it
+    _index_warmer: Optional[threading.Thread] = None
+    _keeps_index = False         # a server sets this through warm_index(); a command-line taste never does
+
+    def warm_index(self) -> None:
+        """Build the word index on a thread of its own, so no ask waits for it (#141).
+
+        For long-lived servers. Works a few ms, then rests three times as long: built flat out it held
+        an ask up for the whole build (5.6 s on 29K crystals and 90 MB of text). Takes about 52 MB there.
+        Also brings the index back when crystals were dropped, or many came in at once.
+        Does nothing when ``quote_max_mb`` is 0, the setting that turns the quote rule off."""
+        if self.quote_max_mb <= 0:
+            return
+        self._keeps_index = True
+        if self._index_warmer is not None and self._index_warmer.is_alive():
+            return
+        self._index_warmer = threading.Thread(target=self._warm_index_slowly, name="linafish-index", daemon=True)
+        self._index_warmer.start()
+
+    def _warm_index_slowly(self) -> None:
+        while True:
+            start = time.monotonic()
+            with self._sparse_lock:              # let go between steps, so a sparse ask can finish the build itself
+                idx = self._sparse_index_locked(until=start + 0.005)
+                done = idx.n_docs >= len(self.fish.crystals)
+            if done:
+                return
+            time.sleep(3 * (time.monotonic() - start))
+
+    def _ready_index(self) -> Optional[SparseIndex]:
+        """The word index if it is built and level with the fish, else None. Never builds it here."""
+        idx = self._sparse
+        behind = len(self.fish.crystals) - (idx.n_docs if idx is not None else 0)
+        if idx is not None and idx.n_docs and 0 <= behind <= self.INDEX_LAG:
+            return self._sparse_index()
+        if self._keeps_index and self.fish.crystals:
+            self.warm_index()
+        return None
+
+    def _sparse_index_locked(self, until: Optional[float] = None) -> SparseIndex:
         crystals = self.fish.crystals
         idx = self._sparse
         if idx is None:
@@ -3519,6 +3648,8 @@ class FishEngine:
             idx = self._sparse = SparseIndex(tokenize=self.fish.vectorizer.tokenize)
         for c in crystals[idx.n_docs:]:
             idx.add(c.text or "")
+            if until is not None and time.monotonic() > until:
+                break
         return idx
 
     def _grounding_verdict(self, text: str, top_gamma: float) -> dict:
@@ -3621,6 +3752,134 @@ class FishEngine:
                    no_heat: bool | None = None) -> dict:
         return self._stamp_stale(self._taste_dict_raw(text, top=top, no_heat=no_heat))
 
+    QUOTE_SHARE = 0.5    # of the query's three-word runs, in order, that a crystal must hold
+    QUOTE_WORDS = (5, 40)  # shorter quotes nothing; longer is a page, and gamma matches pages well
+
+    def _may_hold(self, runs: list, need: int) -> Optional[list]:
+        """Positions of the crystals that hold every word of at least ``need`` runs, by the word index.
+        None when there is no index to ask, or too few of the words are in letters to rule anything out."""
+        idx = self._ready_index()
+        if idx is None:
+            return None
+        lists = {w: idx._postings(w)[0] for w in {w for r in runs for w in r} if idx.tokenize(w) == [w]}
+        covered, near = set(), set()
+        for w in sorted(lists, key=lambda w: (len(lists[w]), w)):
+            mine = {i for i, r in enumerate(runs) if w in r} - covered
+            if mine:
+                covered |= mine
+                near.update(lists[w])
+            if len(covered) > len(runs) - need:
+                break
+        else:
+            return None
+        holds = {w: near.intersection(ids) for w, ids in lists.items()}
+        known = [[holds[w] for w in r if w in holds] for r in runs]
+        total = len(self.fish.crystals)
+        could = [(-n, len(self.fish.crystals[i].text or ""), i) for i in near if i < total
+                 for n in (sum(all(i in h for h in r) for r in known),) if n >= need]
+        out, size = [], 0
+        for _, n, i in sorted(could):            # likeliest first, then shortest
+            size += n
+            if size > self.INDEX_READ_MB * 1e6:
+                break
+            out.append(i)
+        return out
+
+    def _quoted(self, text: str, limit: int) -> list:
+        """Crystals the query quotes: they hold at least ``QUOTE_SHARE`` of its three-word runs.
+
+        Runs, not words: a long crystal holds most common words, but not in the query's order.
+        Most runs held first, then the shorter crystal. Only for a query of ``QUOTE_WORDS`` length.
+
+        Cost follows the amount of text, so most crystals are ruled out without being lowercased
+        or cut up. A crystal may miss at most ``spare`` runs. Pick the rarest words that between
+        them sit in more than ``spare`` runs: a crystal holding none of those misses too many.
+
+        With the word index built (a server, see ``warm_index``) its lists say which crystals hold
+        enough of the words, and only those are read, at any size of fish. The index keeps letters
+        only, so numbers and names like last_boot rule nothing out there, and it skips runs of 200+
+        characters without a space, so a quote inside one is missed.
+
+        Without the index, those words are looked for in lower case, Capitalised and in CAPITALS. What is left is
+        reading every text once, so a fish over ``quote_max_mb`` is answered by gamma alone.
+        """
+        import re
+        words = re.findall(r"\w+", (text or "").lower())
+        if limit < 1 or not self.QUOTE_WORDS[0] <= len(words) <= self.QUOTE_WORDS[1]:
+            return []
+        if self.quote_max_mb <= 0:
+            return []
+        runs = list(dict.fromkeys(zip(words, words[1:], words[2:])))
+        need = int(max(2, -(-len(runs) * self.QUOTE_SHARE // 1)))
+        spare = len(runs) - need
+        crystals = self.fish.crystals
+        near = self._may_hold(runs, need)
+        if near is not None:
+            found = []
+            for i in near:
+                flat = " " + " ".join(re.findall(r"\w+", (crystals[i].text or "").lower())) + " "
+                held = sum(f" {a} {b} {d} " in flat for a, b, d in runs)
+                if held >= need:
+                    found.append((-held, len(flat), i))
+            return [crystals[i] for _, _, i in sorted(found)[:limit]]
+        if sum(len(c.text or "") for c in crystals) > self.quote_max_mb * 1e6:
+            return []
+        counts = self.fish.live_vectorizer.token_counts
+        # No count means unknown, not rare: numbers and names like last_boot are never counted,
+        # and "20" is in nearly every text. Those go last.
+        seldom = sorted(set(words), key=lambda w: (counts.get(w) or float("inf"), -len(w), w))
+        probes, covered = [], set()
+        for w in seldom:
+            mine = {i for i, r in enumerate(runs) if w in r} - covered
+            if mine:
+                probes += dict.fromkeys((w, w.capitalize(), w.upper()))
+                covered |= mine
+            if len(covered) > spare:
+                break
+        found = []
+        for c in self.fish.crystals:
+            raw = c.text or ""
+            for p in probes:
+                if p in raw:
+                    break
+            else:
+                continue
+            low = raw.lower()
+            has = {w: w in low for w in seldom}
+            if sum(has[a] and has[b] and has[d] for a, b, d in runs) < need:
+                continue
+            flat = " " + " ".join(re.findall(r"\w+", low)) + " "
+            held = sum(f" {a} {b} {d} " in flat for a, b, d in runs)
+            if held >= need:
+                found.append((-held, len(flat), len(found), c))
+        found.sort(key=lambda f: f[:3])
+        return [f[3] for f in found[:limit]]
+
+    def _keep_quoted(self, text: str, scores: list, top: int) -> list:
+        """The ``top`` best by gamma, except that a quoted crystal is never left out (#87).
+
+        Gamma compares whole crystals, so a short quote from a long one lost to crystals that share
+        nothing with it. A quoted crystal that missed the cut takes the place of the weakest one
+        that is not quoted. Quoted crystals are kept up to half the places, counting those already
+        in. Everything else keeps its order, and a query that quotes nothing is answered as before.
+        """
+        best = scores[:top]
+        quoted = self._quoted(text, max(1, top // 2) if top > 0 else 0)
+        inside = {id(c) for _, c in best}
+        missed = [c for c in quoted if id(c) not in inside]
+        if not missed:
+            return best
+        keep = {id(c) for c in quoted}
+        over = len(best) + len(missed) - top
+        for i in range(len(best) - 1, -1, -1):
+            if over <= 0:
+                break
+            if id(best[i][1]) not in keep:
+                del best[i]
+                over -= 1
+        gammas = {id(c): g for g, c in scores}
+        return best + [(gammas.get(id(c), 0.0), c) for c in missed]
+
     def _taste_dict_raw(self, text: str, top: int = 5,
                         no_heat: bool | None = None) -> dict:
         """Structured cross-corpus match. Returns a JSON-serializable dict.
@@ -3721,10 +3980,11 @@ class FishEngine:
             scores.append((g, crystals[i]))
 
         scores.sort(key=lambda x: x[0], reverse=True)
+        shown = self._keep_quoted(text, scores, top)
 
         matches = []
         top_crystal_ids = set()
-        for g, c in scores[:top]:
+        for g, c in shown:
             matches.append({
                 "id": c.id,
                 "text": c.text or "",
