@@ -12,8 +12,18 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ## [Unreleased]
 
+### Added
+
+- `linafish doctor --name X` says how much the fish grew in the last hour, 24 hours and 7 days, how old the newest memory
+  is and where it came from. Before, it gave only file sizes. `listen` ends with how many crystals it wrote and the last
+  id, and counts every kind of refusal. `eat` prints the last id.
+
 ### Fixed
 
+- `LINAFISH_MAX_CRYSTALS` was ignored by `linafish eat` and by batches, which could grow a fish past its limit. They now
+  stop there and say how many passages were refused. `eat` exits with an error when the limit kept everything out.
+- `go` on 200 or more passages ignored the limit too, and on fewer it called refused passages "already held". It now keeps to
+  the limit and counts refused, already held and not kept apart.
 - `watch` ate a whole file again each time it was saved, so a journal you add to every day was stored over and over. It now
   takes only the passages the fish doesn't hold, says how many were new, and names a file it could not read.
 - `listen` on a folder lost what you added to the end of a file. Its repeat check read only the first 500 characters, so a

@@ -96,3 +96,12 @@ def test_listen_folder_hears_what_was_added_at_the_end(tmp_path, monkeypatch, ca
     for i in (1, 2, 3):
         assert sum(f"That was day {i}, part 0." in t for t in texts) == 1, (i, out)
     assert "already held" in out
+
+
+def test_watch_says_when_the_fish_is_full(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("LINAFISH_MAX_CRYSTALS", "1")
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.md").write_text(ONE, encoding="utf-8")
+    out, rows = _watch(monkeypatch, capsys, src, tmp_path / "fish", (src / "b.md", TWO))
+    assert len(rows) == 1 and "+0 new, 0 already held, 1 REFUSED at the size limit" in out
