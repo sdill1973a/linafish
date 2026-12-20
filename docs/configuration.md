@@ -98,7 +98,7 @@ Ingest a file or directory into a fish and write its `.fish.md` codebook.
 | `--hint` | No effect. Accepted for old scripts; prints a warning. |
 | `--vocab` | No effect. Accepted for old scripts; prints a warning. |
 
-`eat` does not skip text the fish already holds: eating the same file twice stores it twice.
+`eat` skips passages the fish already holds and says how many. `--allow-duplicates` stores them again.
 
 ### `linafish go [folder]`
 
