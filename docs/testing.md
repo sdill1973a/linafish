@@ -1,6 +1,6 @@
 # Testing
 
-692 tests on the 2.4.2 tree (2026-11-14, five review branches merged). A full run takes one to two minutes on a desktop machine.
+997 tests on the 2.6.0 tree (2026-12-20). A full run takes one to two minutes on a desktop machine.
 Counts change as tests are added; regenerate them instead of trusting this page:
 
 ```bash
@@ -29,7 +29,7 @@ and specificity weighting, the band edges, the recency lift, and the two guards 
 0.0 — nothing resonated is never grounded; spread: mean pair evidence at or above
 0.25 — one borrowed pair is not attestation). Non-grounded bands are never demoted.
 
-### Dedup Tests (`test_dedup_helpers.py`) — 45 tests
+### Dedup Tests (`test_dedup_helpers.py`) — 46 tests
 The `normalize_for_dedup` rule: how incoming text is normalized before
 content-hash deduplication decides whether the fish has already eaten it.
 
@@ -50,12 +50,12 @@ bounds.
 `linafish go` end to end: re-running on the same folder does not re-eat,
 chunking produces passages, and formations actually form.
 
-### Bare-Verb Tests (`test_bare_verbs_feed_the_fish.py`) — 6 tests
+### Bare-Verb Tests (`test_bare_verbs_feed_the_fish.py`, `test_bare_verbs_through_parser.py`) — 11 tests
 Bare `eat` auto-discovers the existing fish instead of silently creating a
 new one, and the shared resolver `_resolve_engine` discovers the fish when it is
-given no name. The resolver tests build their arguments directly
-(`Namespace(name=None)`), so they do not go through the CLI parser; on the
-command line, `ask`, `check` and `whisper` still default `-n` to `linafish`.
+given no name. The second file runs the real command line:
+`check` without `-n` finds the fish that is there, and `serve` refuses to
+guess between two.
 
 ### Server Tests (`test_http_threaded.py`, `test_http_boot_503.py`, `test_http_bind_before_engine.py`, `test_msg_endpoints.py`) — 25 tests
 The HTTP server: threading, boot-time 503s, bind-before-engine ordering, and
@@ -72,7 +72,7 @@ These areas have manual verification but no automated tests yet:
 - **Crystallizer determinism** — The crystallizer produces the same crystals for the same input. Verified manually across runs but not in the test suite.
 - **Shuffle invariance** — Same formations regardless of document order. Verified in the research study (7 trials) but not as an automated test.
 - **Formation stability** — Formations don't change when new documents are added that don't introduce new patterns. Verified manually.
-- **CLI smoke tests for `watch`, `serve`, and `listen`** — `linafish go` and the bare verbs are covered (`test_go_idempotent.py`, `test_go_is_idempotent.py`, `test_go_chunks_and_forms.py`, `test_bare_verbs_feed_the_fish.py`); the long-running daemon verbs are still tested manually.
+- **Long runs of `watch`, `serve` and `listen`** — what `watch` eats and how `listen` feeds the fish are tested (`test_watch_eats_what_changed.py`, `test_listen_path_has_the_gate.py`). Leaving them running for days is checked by hand.
 - **Cross-platform** — CI runs on Ubuntu only. Windows has been checked by hand, not in CI. macOS is not tested.
 
 ## Running Specific Test Groups
