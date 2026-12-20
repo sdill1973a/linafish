@@ -56,9 +56,6 @@ import re
 # empty. Bracketed content must NOT span newlines either, hence [^\]\n]*.
 _TIMESTAMP_PREFIX = re.compile(r'^\[\d{4}-\d{2}-\d{2}T[^\]\n]*\][^\n]*\n')
 
-# Collapse internal whitespace runs to a single space.
-_WHITESPACE_RUN = re.compile(r'\s+')
-
 
 def normalize_for_dedup(text: Optional[str]) -> str:
     """Return a canonical form of ``text`` for content-dedup hashing.
@@ -79,6 +76,6 @@ def normalize_for_dedup(text: Optional[str]) -> str:
     if not text:
         return ""
     text = _TIMESTAMP_PREFIX.sub("", text)
-    text = text.lower()
-    text = _WHITESPACE_RUN.sub(" ", text)
-    return text.strip()
+    # split() with no argument breaks on the same characters as \s+ and drops both ends.
+    # This runs on every crystal each time a fish is opened (#25).
+    return " ".join(text.lower().split())

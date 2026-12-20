@@ -1844,8 +1844,8 @@ class FishEngine:
     def reindex_formations(self):
         """Rebuild ``formation_index`` from the current crystal list.
 
-        No-op unless ``addressed_formations`` is on. Cost is O(N); ~1s for
-        387K crystals.
+        No-op unless ``addressed_formations`` is on. Cost is O(N): about 2s
+        for 24K crystals, measured 2026-12-19.
 
         Called at construction so an engine opened against an already-
         migrated state dir doesn't report "0 formations" until its next
