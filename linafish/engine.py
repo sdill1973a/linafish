@@ -3595,6 +3595,59 @@ class FishEngine:
                    no_heat: bool | None = None) -> dict:
         return self._stamp_stale(self._taste_dict_raw(text, top=top, no_heat=no_heat))
 
+    QUOTE_SHARE = 0.5    # of the query's three-word runs, in order, that a crystal must hold
+    QUOTE_WORDS = (5, 40)  # shorter quotes nothing; longer is a page, and gamma matches pages well
+
+    def _quoted(self, text: str, limit: int) -> list:
+        """Crystals the query quotes: they hold at least ``QUOTE_SHARE`` of its three-word runs.
+
+        Runs, not words: a long crystal holds most common words, but not in the query's order.
+        Most runs held first, then the shorter crystal. Only for a query of ``QUOTE_WORDS`` length.
+        """
+        import re
+        words = re.findall(r"\w+", (text or "").lower())
+        if limit < 1 or not self.QUOTE_WORDS[0] <= len(words) <= self.QUOTE_WORDS[1]:
+            return []
+        runs = list(dict.fromkeys(zip(words, words[1:], words[2:])))
+        need = max(2, -(-len(runs) * self.QUOTE_SHARE // 1))
+        # Long words are rare words: try those runs first, and a crystal is ruled out early.
+        tries = sorted((sorted(r, key=len, reverse=True) for r in runs), key=lambda r: -len(r[0]))
+        spare = len(runs) - need
+        found = []
+        for c in self.fish.crystals:
+            low = (c.text or "").lower()
+            # Cheap test first: only a text holding every word of enough runs is cut up.
+            lost = 0
+            for a, b, d in tries:
+                if not (a in low and b in low and d in low):
+                    lost += 1
+                    if lost > spare:
+                        break
+            if lost > spare:
+                continue
+            flat = " " + " ".join(re.findall(r"\w+", low)) + " "
+            held = sum(f" {a} {b} {d} " in flat for a, b, d in runs)
+            if held >= need:
+                found.append((-held, len(flat), len(found), c))
+        found.sort(key=lambda f: f[:3])
+        return [f[3] for f in found[:limit]]
+
+    def _keep_quoted(self, text: str, scores: list, top: int) -> list:
+        """The ``top`` best by gamma, except that a quoted crystal is never left out (#87).
+
+        Gamma compares whole crystals, so a short quote from a long one lost to crystals that share
+        nothing with it. A quoted crystal that missed the cut takes the weakest place, up to half of
+        them. Everything else keeps its order, and a query that quotes nothing is answered as before.
+        """
+        best = scores[:top]
+        have = {id(c) for _, c in best}
+        missed = [c for c in self._quoted(text, max(1, top // 2) if top > 0 else 0) if id(c) not in have]
+        if not missed:
+            return best
+        gammas = {id(c): g for g, c in scores}
+        kept = best[:max(0, top - len(missed))]
+        return kept + [(gammas.get(id(c), 0.0), c) for c in missed]
+
     def _taste_dict_raw(self, text: str, top: int = 5,
                         no_heat: bool | None = None) -> dict:
         """Structured cross-corpus match. Returns a JSON-serializable dict.
@@ -3695,10 +3748,11 @@ class FishEngine:
             scores.append((g, crystals[i]))
 
         scores.sort(key=lambda x: x[0], reverse=True)
+        shown = self._keep_quoted(text, scores, top)
 
         matches = []
         top_crystal_ids = set()
-        for g, c in scores[:top]:
+        for g, c in shown:
             matches.append({
                 "id": c.id,
                 "text": c.text or "",
