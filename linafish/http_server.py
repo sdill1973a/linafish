@@ -236,7 +236,7 @@ class FishHandler(BaseHTTPRequestHandler):
                 "POST /msg           — federation DM send\n"
                 "GET  /inbox/<id>    — unread for a mind\n"
                 "POST /msg/read      — mark read\n"
-                "POST /shutdown      — graceful exit (nssm restarts)\n"
+                "POST /shutdown      — graceful exit (a restart is up to your supervisor)\n"
             ))
         else:
             self._respond(404, "Not found")

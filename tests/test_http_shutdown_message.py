@@ -39,3 +39,20 @@ def test_shutdown_body_does_not_promise_a_restart(monkeypatch):
     assert "nssm will restart" not in body
     assert "supervisor" in body
     body.encode("ascii")
+
+
+def test_help_page_does_not_promise_a_restart(monkeypatch):
+    """The endpoint list at / made the same claim the reply used to make."""
+    monkeypatch.setattr(http_server.FishHandler, "engine", _StubEngine(), raising=False)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), http_server.FishHandler)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
+            body = r.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+    line = next(l for l in body.splitlines() if l.startswith("POST /shutdown"))
+    assert "nssm" not in line.lower()
+    assert "supervisor" in line
