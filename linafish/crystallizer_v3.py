@@ -19,7 +19,7 @@ import time
 from array import array
 from datetime import datetime, timezone
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field, asdict, fields
+from dataclasses import dataclass, field, asdict, fields, replace
 from typing import Any, List, Tuple, Optional, Dict
 
 from . import pairfile
@@ -207,6 +207,11 @@ def _warn_pair_truncation(path: str, kept: int, total: int) -> None:
         "LINAFISH_MAX_PAIR_COUNTS (0 = unbounded), or re-eat the corpus.",
         path, total, kept, dropped, 100.0 * dropped / max(total, 1),
     )
+
+
+def chars_past_cap(text: str) -> int:
+    """How many characters of ``text`` a crystal will not hold. 0 when it fits."""
+    return max(len(text) - MAX_CRYSTAL_TEXT, 0) if MAX_CRYSTAL_TEXT else 0
 
 
 def _warn_truncation(source: str, original_len: int) -> None:
@@ -2119,7 +2124,7 @@ def crystallize(text: str, vectorizer: MIVectorizer,
         mi_total = sum(abs(vectorizer.mi(t, v))
                       for v in (vocab or list(vectorizer.token_doc_counts.keys())[:50]))
         token_score[t] = idf * mi_total
-    keywords = [k for k, _ in sorted(token_score.items(), key=lambda x: -x[1])[:5]]
+    keywords = [k for k, _ in sorted(token_score.items(), key=lambda x: (-x[1], x[0]))[:5]]
 
     # Cognitive parse — the grammar layer
     cognitive_vector = []
@@ -2160,7 +2165,7 @@ def crystallize(text: str, vectorizer: MIVectorizer,
     # said nothing; 53% of the book was gone, and the only way to notice
     # was to go read the JSONL and spot two crystals at precisely the cap.
     # A bound on pathological input is fine. A silent one is not.
-    if MAX_CRYSTAL_TEXT and len(text) > MAX_CRYSTAL_TEXT:
+    if chars_past_cap(text):
         _warn_truncation(source, len(text))
 
     return Crystal(
@@ -3190,10 +3195,14 @@ class UniversalFish:
 
         # v0.4: Feed crystals to glyph evolution engine
         if self._has_metabolism and results:
+            # The birth gate judges a chain by its heat. A metabolic crystal's own
+            # ache is conserved, so it is the same number for every text and the gate
+            # could refuse nothing. The crystal's ache is the one that varies, and the
+            # one the gate's percentiles were measured on (#32, #65).
             metabolic_crystals = [
-                getattr(c, '_metabolic', None) for c in results
+                replace(c._metabolic, ache=c.ache) for c in results
+                if getattr(c, '_metabolic', None) is not None
             ]
-            metabolic_crystals = [m for m in metabolic_crystals if m is not None]
             if metabolic_crystals:
                 self.glyph_evolution.observe(metabolic_crystals)
 

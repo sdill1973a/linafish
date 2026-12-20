@@ -264,7 +264,10 @@ class MetabolicEngine:
         Where does this person's loss go? Into wanting? Into relating?
         Into structuring? The answer is the portrait.
 
-        Ache for a pathway = K * (1 - activation/total_activation).
+        Ache for a pathway = K * (1 - activation/total_activation) / (n - 1).
+        The shares (1 - a/T) over n pathways sum to n - 1, so the division is
+        what makes the total K. Without it a text that fired totalled 7K and a
+        text that fired nothing totalled K (#65).
         High activation = low ache (the pathway captured the moment).
         Low activation = high ache (the pathway lost the moment).
         """
@@ -276,10 +279,11 @@ class MetabolicEngine:
                 r.ache = per_pathway
             return
 
+        shares = max(len(residues) - 1, 1)
         for r in residues.values():
             # Ache is inversely proportional to activation
             # The pathways that didn't fire carry the loss
-            r.ache = ACHE_K * (1.0 - r.activation / total_activation)
+            r.ache = ACHE_K * (1.0 - r.activation / total_activation) / shares
 
     def _extract_chain(
         self,

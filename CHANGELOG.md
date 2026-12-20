@@ -17,9 +17,39 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 - `converse` and `http` now keep memories the question quotes on a fish of any size. They build a word index after they
   start, on a slow background thread, so the first questions don't wait for it. Expect about 50 MB more memory on a fish
   with 90 MB of text. `LINAFISH_QUOTE_MAX_MB=0` turns the rule and the index off. Commands that run once never build it.
+- `linafish doctor --name X` says how much the fish grew in the last hour, 24 hours and 7 days, how old the newest memory
+  is and where it came from. Before, it gave only file sizes. `listen` ends with how many crystals it wrote and the last
+  id, and counts every kind of refusal. `eat` prints the last id.
+- When a text is longer than one crystal holds (32,768 characters), the result of `eat` says how many were left out, as
+  `chars_dropped`. It's there in Python, over HTTP on `/eat` and `/crystals`, and over MCP. Before, only the log said it.
+  Files aren't affected: they are split into short passages first.
+
+### Fixed
+
+- `LINAFISH_MAX_CRYSTALS` was ignored by `linafish eat` and by batches, which could grow a fish past its limit. They now
+  stop there and say how many passages were refused. `eat` exits with an error when the limit kept everything out.
+- `go` on 200 or more passages ignored the limit too, and on fewer it called refused passages "already held". It now keeps to
+  the limit and counts refused, already held and not kept apart.
+- `watch` ate a whole file again each time it was saved, so a journal you add to every day was stored over and over. It now
+  takes only the passages the fish doesn't hold, says how many were new, and names a file it could not read. At the start
+  it says how many files changed while it wasn't running, and the command that takes them in.
+- `listen` on a folder lost what you added to the end of a file. Its repeat check read only the first 500 characters, so a
+  longer file that grew looked like a repeat. It now compares whole passages and takes the new ones.
+- Reading a text or markdown file dropped every paragraph of 20 characters or fewer, so "I said no." never reached the fish. A
+  short paragraph now joins the one before it, or the one after if it comes first. If you feed a file again that the fish
+  already holds, the passages that gained a short line are taken in as new, once.
+- The gate that decides which thought chains become a fish's own glyphs could not refuse any. It was handed an ache total
+  that is conserved, so it is the same number for every text. It now reads the crystal's ache, which varies. Only code
+  that calls `crystallize_batch` reaches this gate; no `linafish` command does yet, so eating and tasting are unchanged.
+- Ache across the eight pathways now totals K for every text. It totalled 7K when anything fired and K when nothing did
+  (#65).
+- The same text could get a different thought chain, or a different fifth keyword, each time Python started, because tied
+  scores were settled by the order of a set. Ties now always settle the same way.
 
 ### Changed
 
+- Opening a large fish is faster. Filing 24,000 memories into formations took 3.1 seconds and now takes 1.8, with the same
+  result.
 - The formative log's `r_n_delta` is now `crystals_per_formation_delta`, which is what it always measured. It was logged
   beside `r_n`, the share of crystals that couple, and was never the change in it. Entries already in a log keep the old
   name. `DeltaReport.r_n_delta` in `metrics.py` really is the change in its own `r_n` and stays as it was. (#41)

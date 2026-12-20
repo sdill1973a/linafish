@@ -191,20 +191,23 @@ class ConverseHandler(BaseHTTPRequestHandler):
             # Accept crystals from another mind
             crystals = body if isinstance(body, list) else [body]
             eaten = 0
+            dropped = 0
             for c in crystals:
                 text = c.get("text", "")
                 source_mind = c.get("source_mind", c.get("from", "unknown"))
                 source = c.get("source", "converse")
                 if text and len(text.strip()) > 10:
-                    self.engine.eat(text, source=source, source_mind=source_mind,
-                                    speaker=c.get("speaker"),
-                                    episode_id=c.get("episode_id"), episode_seq=c.get("episode_seq"),
-                                    episode_kind=c.get("episode_kind"))
+                    r = self.engine.eat(text, source=source, source_mind=source_mind,
+                                        speaker=c.get("speaker"),
+                                        episode_id=c.get("episode_id"), episode_seq=c.get("episode_seq"),
+                                        episode_kind=c.get("episode_kind"))
                     eaten += 1
+                    dropped += r.get("chars_dropped", 0)
             self._respond(200, json.dumps({
                 "accepted": eaten,
                 "total_crystals": len(self.engine.crystals),
                 "formations": len(self.engine.formations),
+                **({"chars_dropped": dropped} if dropped else {}),
             }), "application/json")
 
         elif parsed.path == "/eat":
