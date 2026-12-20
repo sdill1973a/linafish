@@ -26,7 +26,7 @@ you can see what changed and roll it back.
 pip install linafish
 ```
 
-Pure Python 3.10+, no required dependencies. CI tests Ubuntu on Python 3.10–3.13. Windows is used
+Pure Python 3.10+, no required dependencies (on 3.10 it installs one small one, `tomli`). CI tests Ubuntu on Python 3.10–3.13. Windows is used
 daily but not covered by CI.
 
 - **"externally-managed-environment"** (Ubuntu 24.04+ and similar): use a virtualenv, or
@@ -124,7 +124,7 @@ linafish revert -n my-writing           # roll back (asks first; -y for scripts)
 
 ## What it is not
 
-- **Not a document store.** It keeps shapes and short excerpts, not your files. It can find what you
+- **Not a document store.** It keeps shapes and the text of the passages it read, not your files. It can find what you
   said (`recall`), but "what did I say on Tuesday" is better served by search.
 - **Not a chatbot.** It makes the AI you already use know you.
 - **Not a diagnosis.** It finds habits of thought, not conditions.
@@ -141,7 +141,7 @@ content (d = 2.245), moderate for factual recall, and absent for speculation. It
 ## Privacy
 
 The fish is plain text in a folder you own. Read it before you share it: it is a portrait of how
-you think. [Threat model](https://github.com/sdill1973a/linafish/blob/master/docs/privacy.md).
+you think, with quotes. Share the `.fish.md`, not the folder: the other files hold everything you fed it. [Threat model](https://github.com/sdill1973a/linafish/blob/master/docs/privacy.md).
 
 ## Origin
 

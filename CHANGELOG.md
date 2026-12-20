@@ -10,10 +10,18 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ---
 
-## [Unreleased]
+## [2.6.0] - 2026-12-20
 
 ### Added
 
+- A crystal can record who said it. Pass `--speaker NAME` to `eat`, `listen` or `school eat`, or `speaker` over HTTP, MCP or
+  Python. Nothing guesses it: if you don't say, it reads `unknown`. A server's `taste` shows it; `recall` does not yet. (#125)
+- `linafish speakers FILE` names who said it on crystals a fish already holds, one `id<TAB>speaker` a line. For a served
+  fish, use `POST /speakers`. A name already there is kept unless you ask to overwrite it. (#127)
+- `GET /crystals` hands out `episode_id`, `episode_seq` and `episode_kind`, and `POST` stores them, so a question and its
+  answer stay a pair when they move to another fish.
+- The sparse `taste` reports `loudness`: how much of the question was found together in one memory. `relevance` is scaled
+  to the best hit, so it reads 1.0 even when the fish holds nothing on the subject. This number isn't scaled.
 - `converse` and `http` now keep memories the question quotes on a fish of any size. They build a word index after they
   start, on a slow background thread, so the first questions don't wait for it. Expect about 50 MB more memory on a fish
   with 90 MB of text. `LINAFISH_QUOTE_MAX_MB=0` turns the rule and the index off. Commands that run once never build it.
@@ -26,6 +34,17 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ### Fixed
 
+- The privacy page said a `.qlp` file was safe to share and held none of your words. That was wrong: it quotes one passage
+  of yours word for word, and it can name people. If you shared one, open it and read the `§READING` section. The page also
+  said your text is thrown away after eating. It is kept, in the state files and in the folder's git history. The files
+  themselves haven't changed, only the page. Every release up to 2.5.3 that has this page said it.
+- `taste` could miss a memory the question quotes word for word, though `recall` found it. It now keeps it. (#87)
+- A fish's fixed vocabulary basis could lose word pairs to the pair limit, so its scores shifted after a save. It now keeps
+  every pair it scores with. (#124)
+- On load, a fish checks that its stored vectors match its own basis, and marks itself stale if they don't. (#138)
+- Several first questions arriving together could spoil the sparse index, and then no `taste` answered while `/health`
+  stayed green. The first question now builds it and the rest wait.
+- A crystal record keeps fields this version doesn't know when the log is rewritten. Before, they were dropped. (#128)
 - A crystal log line that can't be read, such as one torn by a crash, is no longer dropped when the log is rewritten. It
   stays where it was, byte for byte, and `revectorize` says how many there are. Before, the first rewrite dropped it and
   the second overwrote the only backup. An `eat` that adopts a new basis rewrites the log too, so this could happen without
@@ -55,6 +74,10 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ### Changed
 
+- A large fish keeps its learned word pairs in a file on disk instead of in memory, so it needs less memory.
+  `LINAFISH_LEARNER_ON_DISK=0` keeps them in memory, as before. (#123)
+- The grounding check in `taste` is faster on a fish that ate a lot lately: a median of 71 ms instead of 899 ms on 56,863
+  memories, with the same result.
 - Opening a large fish is faster. Filing 24,000 memories into formations took 3.1 seconds and now takes 1.8, with the same
   result.
 - The formative log's `r_n_delta` is now `crystals_per_formation_delta`, which is what it always measured. It was logged

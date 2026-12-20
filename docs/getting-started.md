@@ -127,8 +127,21 @@ Fish: my-writing.fish.md (5326 chars, 3 formations)
 Persisted: ~/.linafish/my-writing.fish.md
 ```
 
-`eat` does not skip text it has already eaten. Feed a file once; feeding it
-twice stores it twice.
+Feeding the same file again is safe: `eat` skips passages the fish already holds
+and says how many. `--allow-duplicates` stores them again.
+
+If someone else wrote it, say who the first time you feed it:
+
+```bash
+linafish eat letter.txt -n my-writing --speaker Maria
+```
+
+The name is kept on every memory from that file. A running server (section 7)
+shows it when you `taste`; the `recall` command does not show it yet. Nothing is
+guessed: without it, the speaker reads `unknown`. To name memories the fish
+already holds, don't feed the file again, because a name makes it a different
+memory and you'd have both. Put `<crystal id><TAB><name>` on each line of a file
+and run `linafish speakers names.txt -n my-writing`.
 
 ## 6. Where the fish lives
 

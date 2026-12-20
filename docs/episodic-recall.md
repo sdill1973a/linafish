@@ -127,7 +127,7 @@ redundant, drift-prone file. That much stands.
 The *justification* recorded here did not. It said crystals store their text
 untruncated "(`MAX_CRYSTAL_TEXT`)" and that the store would become the v2
 fallback "if crystal truncation ever returns." `MAX_CRYSTAL_TEXT` **is** the
-truncation — 32768 chars, applied at `crystallizer_v3.py:1019` — so the
+truncation — 32768 chars, applied where `crystallizer_v3.py` makes a crystal — so the
 sentence cited the cap as evidence there was no cap, and the trigger for
 building the fallback had already been true for as long as the constant had
 existed. Measured 2026-08-01 across every live fish in the federation: the
