@@ -29,7 +29,7 @@ def _texts(e, q, top=3):
 def _plain(e, q, top=3):
     """The answer without the rule."""
     real = FishEngine._keep_quoted
-    FishEngine._keep_quoted = lambda self, text, scores, top: scores[:top]
+    FishEngine._keep_quoted = lambda self, text, scores, top, **_: scores[:top]
     try:
         return _texts(e, q, top)
     finally:
@@ -126,3 +126,21 @@ def test_a_whole_page_is_left_to_gamma(fish):
 def test_top_zero_and_empty_query(fish):
     assert _texts(fish, "seven lanterns on the north pier before the fog", 0) == []
     assert fish._quoted("", 3) == []
+
+
+def test_the_sparse_route_keeps_it_too(tmp_path, monkeypatch):
+    """LINAFISH_TASTE_SPARSE=on returned before the rule, so a long crystal lost to short ones with the same words."""
+    monkeypatch.setenv("LINAFISH_TASTE_SPARSE", "on")
+    e = FishEngine(state_dir=tmp_path, name="t")
+    for i in range(12):
+        e.eat(f"Lanterns, north, pier, fog, seven: before the word list {i}. Lanterns on the pier, fog, seven north.", source="list")
+    e.eat(LONG + " ".join(OTHER * 40), source="keeper")
+    q = "seven lanterns on the north pier before the fog"
+    assert not any("rolled over" in x for x in _plain(e, q))
+    got = e.taste_dict(q, top=3, no_heat=True)
+    assert got["grounding"]["route"] == "sparse" and len(got["matches"]) == 3
+    kept = [m for m in got["matches"] if "rolled over" in m["text"]]
+    assert kept and 0 < kept[0]["relevance"] <= 1
+    for q in ("the pier", "fog the before pier north the on lanterns seven", "which word list has the fog",
+              "seven lanterns on the north pier before the rain"):     # near, not whole: BM25 ranks those itself
+        assert _texts(e, q, 8) == _plain(e, q, 8)

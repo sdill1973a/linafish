@@ -50,6 +50,8 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
   (#65).
 - The same text could get a different thought chain, or a different fifth keyword, each time Python started, because tied
   scores were settled by the order of a set. Ties now always settle the same way.
+- With `LINAFISH_TASTE_SPARSE=on`, `taste` could leave out a memory the question quotes word for word. That route returned
+  before the rule that keeps it. It now keeps a whole quote; everything else is answered as before. (#87)
 
 ### Changed
 

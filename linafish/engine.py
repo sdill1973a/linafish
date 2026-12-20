@@ -3723,6 +3723,8 @@ class FishEngine:
         """``taste_dict`` over the sparse key: same schema, same terminal reasons. ``relevance`` is the BM25 score
         scaled by the best hit (1.0 = best, always, even for a question about nothing here; ``loudness`` is the number
         that is not scaled, see ``SparseIndex.loudness``), ``match_count`` is the number of crystals sharing a known term.
+        A crystal that holds the whole query word for word is never left out (``_keep_quoted``, #87). The dense route
+        keeps near quotes too; BM25 finds those itself, and here they pushed out better answers to short questions.
         ``grounding`` is the same composition verdict as the dense route (pair evidence from the vectorizer, which does
         not depend on how the hits were ranked), with gamma = the dense similarity of the query probe to the top
         sparse hit, and ``route: "sparse"`` so a reader can tell which key answered. Until 2026-10-18 this was
@@ -3736,12 +3738,14 @@ class FishEngine:
         if not terms:
             return {"ok": False, "reason": "no_signal", "query_keywords": [], "match_count": 0,
                     "total_crystals": total, "matches": []}
-        ranked = idx.score(text, top=top)
+        ranked = idx.score(text, top=0)          # all of them, so a quoted one has its own score below
         best = ranked[0][1] if ranked else 0.0
+        shown = [(s, self.fish.crystals[i]) for i, s in ranked]
+        if top:
+            shown = self._keep_quoted(text, shown, top, share=1.0)
         matches = []
         top_ids = set()
-        for i, s in ranked:
-            c = self.fish.crystals[i]
+        for s, c in shown:
             matches.append({"id": c.id, "text": c.text or "", "source": c.source or "", "ts": c.ts or "",
                             "speaker": c.speaker or "unknown",
                             "relevance": round(float(s / best), 4) if best else 0.0,
@@ -3793,8 +3797,8 @@ class FishEngine:
             out.append(i)
         return out
 
-    def _quoted(self, text: str, limit: int) -> list:
-        """Crystals the query quotes: they hold at least ``QUOTE_SHARE`` of its three-word runs.
+    def _quoted(self, text: str, limit: int, share: float = QUOTE_SHARE) -> list:
+        """Crystals the query quotes: they hold at least ``share`` of its three-word runs.
 
         Runs, not words: a long crystal holds most common words, but not in the query's order.
         Most runs held first, then the shorter crystal. Only for a query of ``QUOTE_WORDS`` length.
@@ -3818,7 +3822,7 @@ class FishEngine:
         if self.quote_max_mb <= 0:
             return []
         runs = list(dict.fromkeys(zip(words, words[1:], words[2:])))
-        need = int(max(2, -(-len(runs) * self.QUOTE_SHARE // 1)))
+        need = int(max(2, -(-len(runs) * share // 1)))
         spare = len(runs) - need
         crystals = self.fish.crystals
         near = self._may_hold(runs, need)
@@ -3863,8 +3867,8 @@ class FishEngine:
         found.sort(key=lambda f: f[:3])
         return [f[3] for f in found[:limit]]
 
-    def _keep_quoted(self, text: str, scores: list, top: int) -> list:
-        """The ``top`` best by gamma, except that a quoted crystal is never left out (#87).
+    def _keep_quoted(self, text: str, scores: list, top: int, share: float = QUOTE_SHARE) -> list:
+        """The ``top`` best by score, except that a quoted crystal is never left out (#87). Both routes use it.
 
         Gamma compares whole crystals, so a short quote from a long one lost to crystals that share
         nothing with it. A quoted crystal that missed the cut takes the place of the weakest one
@@ -3872,7 +3876,7 @@ class FishEngine:
         in. Everything else keeps its order, and a query that quotes nothing is answered as before.
         """
         best = scores[:top]
-        quoted = self._quoted(text, max(1, top // 2) if top > 0 else 0)
+        quoted = self._quoted(text, max(1, top // 2) if top > 0 else 0, share)
         inside = {id(c) for _, c in best}
         missed = [c for c in quoted if id(c) not in inside]
         if not missed:
