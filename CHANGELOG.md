@@ -38,6 +38,13 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 - Reading a text or markdown file dropped every paragraph of 20 characters or fewer, so "I said no." never reached the fish. A
   short paragraph now joins the one before it, or the one after if it comes first. If you feed a file again that the fish
   already holds, the passages that gained a short line are taken in as new, once.
+- The gate that decides which thought chains become a fish's own glyphs could not refuse any. It was handed an ache total
+  that is conserved, so it is the same number for every text. It now reads the crystal's ache, which varies. Only code
+  that calls `crystallize_batch` reaches this gate; no `linafish` command does yet, so eating and tasting are unchanged.
+- Ache across the eight pathways now totals K for every text. It totalled 7K when anything fired and K when nothing did
+  (#65).
+- The same text could get a different thought chain, or a different fifth keyword, each time Python started, because tied
+  scores were settled by the order of a set. Ties now always settle the same way.
 
 ## [2.5.3] - 2026-12-11
 
