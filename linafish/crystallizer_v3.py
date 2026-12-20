@@ -209,6 +209,11 @@ def _warn_pair_truncation(path: str, kept: int, total: int) -> None:
     )
 
 
+def chars_past_cap(text: str) -> int:
+    """How many characters of ``text`` a crystal will not hold. 0 when it fits."""
+    return max(len(text) - MAX_CRYSTAL_TEXT, 0) if MAX_CRYSTAL_TEXT else 0
+
+
 def _warn_truncation(source: str, original_len: int) -> None:
     """Say so when a crystal is cut. Once per source, so a big ingest reports
     each offending document rather than every call.
@@ -2160,7 +2165,7 @@ def crystallize(text: str, vectorizer: MIVectorizer,
     # said nothing; 53% of the book was gone, and the only way to notice
     # was to go read the JSONL and spot two crystals at precisely the cap.
     # A bound on pathological input is fine. A silent one is not.
-    if MAX_CRYSTAL_TEXT and len(text) > MAX_CRYSTAL_TEXT:
+    if chars_past_cap(text):
         _warn_truncation(source, len(text))
 
     return Crystal(
