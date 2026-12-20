@@ -51,13 +51,16 @@ def test_health_does_not_claim_emergence_as_a_finding():
         "the caveat that stops this being read as a discovery is gone"
 
 
-def test_deprecated_alias_still_carries_the_same_values():
-    """Old readers must not KeyError during the deprecation window, and must
-    not silently get different data than the new key."""
+def test_the_old_emergent_keys_are_gone(tmp_path):
+    """They were kept "for one release" in August and shipped in every one since."""
     import linafish.engine as eng
-    src = inspect.getsource(eng)
-    assert '"emergent_formations": meta_dominant' in src
-    assert '"emergent_count": len(meta_dominant)' in src
+    e = eng.FishEngine(state_dir=tmp_path, name="old")
+    for i in range(14):
+        e.eat(f"Learn the route, reflect on it and adapt the plan for day {i}; the plan for planning is number {i}.", source="t")
+    out = e._check_emergence()
+    assert out, "no formations grew, so this test is checking nothing"
+    assert "meta_dominant_count" in out
+    assert not [k for k in out if k.startswith("emergent_")]
 
 
 def test_the_story_names_are_printed_nowhere():

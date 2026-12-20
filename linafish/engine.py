@@ -4354,11 +4354,6 @@ class FishEngine:
                 "corpus — see #41. Previously reported as "
                 "'emergent_formations'."
             ),
-            # Deprecated aliases. Kept for one release so existing readers do
-            # not KeyError, but they carry the same values under the honest
-            # name above and should not be used in new code.
-            "emergent_formations": meta_dominant,
-            "emergent_count": len(meta_dominant),
         }
 
     def health(self) -> str:

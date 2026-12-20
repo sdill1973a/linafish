@@ -62,6 +62,11 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
   now reads "new operations, over 10% self-reflection". A book about whaling reached the old label as easily as the
   *Meditations* did (#41). The phase numbers and the keys are the same. In `emerge`, `emergent:` is `self-reflection led:`.
 
+### Removed
+
+- `emergent_formations` and `emergent_count` in the `/health` emergence block. They were the old names for
+  `meta_dominant_formations` and `meta_dominant_count`, kept since 1.7.1 for anything still reading them (#41).
+
 ## [2.5.3] - 2026-12-11
 
 ### Fixed
