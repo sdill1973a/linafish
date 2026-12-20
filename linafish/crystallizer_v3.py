@@ -19,7 +19,7 @@ import time
 from array import array
 from datetime import datetime, timezone
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field, asdict, fields
+from dataclasses import dataclass, field, asdict, fields, replace
 from typing import Any, List, Tuple, Optional, Dict
 
 from . import pairfile
@@ -207,6 +207,11 @@ def _warn_pair_truncation(path: str, kept: int, total: int) -> None:
         "LINAFISH_MAX_PAIR_COUNTS (0 = unbounded), or re-eat the corpus.",
         path, total, kept, dropped, 100.0 * dropped / max(total, 1),
     )
+
+
+def chars_past_cap(text: str) -> int:
+    """How many characters of ``text`` a crystal will not hold. 0 when it fits."""
+    return max(len(text) - MAX_CRYSTAL_TEXT, 0) if MAX_CRYSTAL_TEXT else 0
 
 
 def _warn_truncation(source: str, original_len: int) -> None:
@@ -634,6 +639,32 @@ def clean_speaker(speaker) -> Optional[str]:
     another fish's "unknown" does not store it as a person."""
     name = _scrub_unencodable(str(speaker)).strip() if speaker is not None else ""
     return None if not name or name.lower() == "unknown" else name
+
+
+def _set_top_key(line: str, key: str, value) -> str:
+    """One JSON object's text with ``key`` set at its top level, and every other character left alone."""
+    import json
+    from json.decoder import scanstring
+    ws, dec = " \t\r\n", json.JSONDecoder()
+
+    def skip(i):
+        while line[i] in ws:
+            i += 1
+        return i
+    i, span, empty = skip(0) + 1, None, True
+    while line[skip(i)] != "}":
+        empty = False
+        k, i = scanstring(line, skip(i) + 1)
+        start = skip(skip(i) + 1)                   # past the colon
+        _, i = dec.raw_decode(line, start)
+        if k == key:
+            span = (start, i)                       # a repeated key: the last one is the one json reads
+        if line[skip(i)] == ",":
+            i = skip(i) + 1
+    new = json.dumps(value, ensure_ascii=False)
+    if span:
+        return line[:span[0]] + new + line[span[1]:]
+    return line[:i] + ("" if empty else ", ") + json.dumps(key) + ": " + new + line[i:]
 
 
 def _content_hash(text: str, speaker: Optional[str] = None) -> str:
@@ -2093,7 +2124,7 @@ def crystallize(text: str, vectorizer: MIVectorizer,
         mi_total = sum(abs(vectorizer.mi(t, v))
                       for v in (vocab or list(vectorizer.token_doc_counts.keys())[:50]))
         token_score[t] = idf * mi_total
-    keywords = [k for k, _ in sorted(token_score.items(), key=lambda x: -x[1])[:5]]
+    keywords = [k for k, _ in sorted(token_score.items(), key=lambda x: (-x[1], x[0]))[:5]]
 
     # Cognitive parse — the grammar layer
     cognitive_vector = []
@@ -2134,7 +2165,7 @@ def crystallize(text: str, vectorizer: MIVectorizer,
     # said nothing; 53% of the book was gone, and the only way to notice
     # was to go read the JSONL and spot two crystals at precisely the cap.
     # A bound on pathological input is fine. A silent one is not.
-    if MAX_CRYSTAL_TEXT and len(text) > MAX_CRYSTAL_TEXT:
+    if chars_past_cap(text):
         _warn_truncation(source, len(text))
 
     return Crystal(
@@ -3017,6 +3048,54 @@ class UniversalFish:
             self._last_repersist_reason = f"oserror: {e.errno} {e.strerror}"
             return 0
 
+    def name_in_log(self, names: Dict[str, str]) -> None:
+        """Set ``speaker`` on the lines of these crystal ids. Every other byte of the log stays (linafish#136).
+
+        Not ``_rewrite_crystal_log``: that writes the log from memory, which drops any line the loader could
+        not read and saves what loading changed (formation labels, scrubbed text). Here a named line is spliced
+        and every other line is copied. The new file is checked before it takes the old one's place, so any
+        failure raises with the log untouched. ``.bak-pre-rewrite`` is not written: it may be a compaction's undo.
+        """
+        import json
+        import shutil
+        log, tmp = self.crystal_log_path, self.crystal_log_path + ".names-tmp"
+        done: Dict[str, int] = {}
+        moved = {}                                  # where each line started -> where it starts now
+        old_pos = new_pos = 0
+        try:
+            with open(log, "rb") as src, open(tmp, "wb") as dst:
+                for raw in src:
+                    out = raw
+                    line = raw.decode("utf-8", "surrogateescape")
+                    try:
+                        d = json.loads(line) if line.strip() else None
+                    except ValueError:
+                        d = None                    # unreadable: copied as it is
+                    if isinstance(d, dict) and d.get("id") in names:
+                        done[d["id"]] = done.get(d["id"], 0) + 1
+                        out = _set_top_key(line, "speaker", names[d["id"]]).encode("utf-8", "surrogateescape")
+                        if json.loads(out.decode("utf-8", "surrogateescape")) != {**d, "speaker": names[d["id"]]}:
+                            raise RuntimeError(f"naming {d['id']} would have changed more than its speaker")
+                    dst.write(out)
+                    moved[old_pos] = new_pos
+                    old_pos += len(raw)
+                    new_pos += len(out)
+                dst.flush()
+                os.fsync(dst.fileno())
+            off = [i for i in names if done.get(i) != 1]
+            if off:
+                raise RuntimeError(f"{len(off)} id(s) are not on exactly one line of the log, first: {off[0]!r}. Nothing was changed")
+            if os.path.getsize(tmp) != new_pos or os.path.getsize(log) != old_pos:
+                raise RuntimeError("the log changed size while it was being named. Nothing was changed")
+            shutil.copymode(log, tmp)
+            os.replace(tmp, log)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        for c in self.crystals:                     # repersist_tail() seeks by these
+            if getattr(c, "_log_off", None) is not None:
+                c._log_off = moved.get(c._log_off)
+
     def _rewrite_crystal_log(self) -> int:
         """Rewrite the append-only crystal log from memory — ATOMICALLY.
 
@@ -3116,10 +3195,14 @@ class UniversalFish:
 
         # v0.4: Feed crystals to glyph evolution engine
         if self._has_metabolism and results:
+            # The birth gate judges a chain by its heat. A metabolic crystal's own
+            # ache is conserved, so it is the same number for every text and the gate
+            # could refuse nothing. The crystal's ache is the one that varies, and the
+            # one the gate's percentiles were measured on (#32, #65).
             metabolic_crystals = [
-                getattr(c, '_metabolic', None) for c in results
+                replace(c._metabolic, ache=c.ache) for c in results
+                if getattr(c, '_metabolic', None) is not None
             ]
-            metabolic_crystals = [m for m in metabolic_crystals if m is not None]
             if metabolic_crystals:
                 self.glyph_evolution.observe(metabolic_crystals)
 

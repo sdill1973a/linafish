@@ -146,6 +146,29 @@ class Chunk:
     position: int = 0     # order within source file
 
 
+SHORT = 20
+"""A paragraph this short or shorter makes a poor memory alone, so it joins the one beside it."""
+
+
+def _join_short(parts):
+    """[(text, tag)] with every short text joined to the one before it, or the one after if it comes first.
+
+    They used to be dropped without a word (#54, found by Olorina). In a journal or a scene the short lines
+    are often the ones that matter: "I said no."  Alone they say little, so they go where they were said."""
+    out, first = [], ""
+    for text, tag in parts:
+        if len(text) > SHORT or not out:
+            text = f"{first}\n\n{text}" if first else text
+            if len(text) > SHORT:
+                out.append([text, tag])
+                first = ""
+            else:
+                first = text
+        else:
+            out[-1][0] += f"\n\n{text}"
+    return [tuple(p) for p in out]
+
+
 def read_markdown(path: Path) -> list[Chunk]:
     """Read a markdown file, chunk by headers — or by paragraphs if it has none.
 
@@ -168,41 +191,27 @@ def read_markdown(path: Path) -> list[Chunk]:
     if not any(line.startswith("#") for line in text.split("\n")):
         return chunk_by_paragraphs(text, str(path))
 
-    chunks = []
-    current_section = ""
-    current_lines = []
-    position = 0
+    sections = []           # (heading, text, has words of its own below the heading)
+    heading, lines = "", []
+
+    def _close():
+        own = lines[1:] if lines and lines[0].startswith("#") else lines
+        sections.append((heading, "\n".join(lines).strip(), bool(re.search(r"\w", "\n".join(own)))))
 
     for line in text.split("\n"):
         if line.startswith("#"):
-            # Save previous section
-            if current_lines:
-                body = "\n".join(current_lines).strip()
-                if body and len(body) > 20:
-                    chunks.append(Chunk(
-                        text=body,
-                        source=str(path),
-                        section=current_section,
-                        chunk_type="narrative",
-                        position=position,
-                    ))
-                    position += 1
-            current_section = line.lstrip("#").strip()
-            current_lines = [line]
+            if lines:
+                _close()
+            heading, lines = line.lstrip("#").strip(), [line]
         else:
-            current_lines.append(line)
+            lines.append(line)
+    if lines:
+        _close()
 
-    # Last section
-    if current_lines:
-        body = "\n".join(current_lines).strip()
-        if body and len(body) > 20:
-            chunks.append(Chunk(
-                text=body,
-                source=str(path),
-                section=current_section,
-                chunk_type="narrative",
-                position=position,
-            ))
+    # A heading with nothing under it is still left out, as before.
+    chunks = [Chunk(text=body, source=str(path), section=name, chunk_type="narrative", position=i)
+              for i, (body, name) in enumerate(_join_short(
+                  (body, name) for name, body, worded in sections if worded or len(body) > SHORT))]
 
     # A headered document whose sections were all under the 20-char floor
     # still has to go somewhere.
@@ -564,20 +573,11 @@ def read_python(path: Path) -> list[Chunk]:
 
 
 def chunk_by_paragraphs(text: str, source: str) -> list[Chunk]:
-    """Split text into paragraph-level chunks."""
-    paragraphs = re.split(r'\n\s*\n', text)
-    chunks = []
-    for i, para in enumerate(paragraphs):
-        para = para.strip()
-        if para and len(para) > 20:
-            chunks.append(Chunk(
-                text=para,
-                source=source,
-                section="",
-                chunk_type="narrative",
-                position=i,
-            ))
-    return chunks
+    """Split text into paragraph-level chunks. Short ones join a neighbour, see ``_join_short``."""
+    paras = ((para.strip(), i) for i, para in enumerate(re.split(r'\n\s*\n', text)))
+    return [Chunk(text=para, source=source, section="", chunk_type="narrative", position=i)
+            for para, i in _join_short((para, i) for para, i in paras
+                                       if len(para) > SHORT or re.search(r"\w", para))]
 
 
 # Reader dispatch

@@ -99,6 +99,7 @@ def test_serve_converse_passes_dedupe_to_engine(monkeypatch, tmp_path):
         _shutdown_pending = False; _save_in_progress = False
         def __init__(self, **kw): seen.update(kw)
         def flush_commit(self, *a, **k): pass
+        def warm_index(self): pass
 
     class FakeServer:
         def __init__(self, addr, handler): self.server_address = addr

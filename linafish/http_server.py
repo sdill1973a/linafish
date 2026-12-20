@@ -236,7 +236,7 @@ class FishHandler(BaseHTTPRequestHandler):
                 "POST /msg           — federation DM send\n"
                 "GET  /inbox/<id>    — unread for a mind\n"
                 "POST /msg/read      — mark read\n"
-                "POST /shutdown      — graceful exit (nssm restarts)\n"
+                "POST /shutdown      — graceful exit (a restart is up to your supervisor)\n"
             ))
         else:
             self._respond(404, "Not found")
@@ -288,6 +288,23 @@ class FishHandler(BaseHTTPRequestHandler):
                                      chain_prev_hash=chain_prev_hash,
                                      speaker=body.get("speaker"),
                                      admit=body.get("admit") is not False)
+            self._respond(200, json.dumps(result), content_type="application/json")
+
+        elif self.path == "/speakers":
+            # converse's door (linafish#127), but it can only fill in a name that is missing. This server asks
+            # nobody for a token, and changing who said something in the past needs more than reaching the port.
+            if body.get("overwrite"):
+                self._respond(403, json.dumps({"error": "overwrite is not offered here: use `linafish speakers --overwrite`, or converse"}), content_type="application/json")
+                return
+            names = body.get("names")
+            if not isinstance(names, dict) or not names:
+                self._respond(400, json.dumps({"error": "names must be {crystal id: speaker}"}), content_type="application/json")
+                return
+            try:
+                result = self.engine.name_speakers(names)
+            except (ValueError, RuntimeError) as exc:
+                self._respond(400, json.dumps({"error": str(exc)}), content_type="application/json")
+                return
             self._respond(200, json.dumps(result), content_type="application/json")
 
         elif self.path == "/taste":
@@ -727,6 +744,7 @@ def serve_http(feed_path: Optional[Path] = None, state_dir: Optional[Path] = Non
         print(f"  {result['crystals_added']} crystals, {result['formations']} formations", file=sys.stderr)
 
     FishHandler.engine = engine
+    engine.warm_index()                  # quotes found at any size of fish (#141); on its own thread
     FishHandler._stop_maintenance = _stop_maintenance
 
     if re_eat_interval_hours > 0:

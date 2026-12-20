@@ -113,8 +113,11 @@ class GlyphEvolutionEngine:
         # dial; the default is the measured one, not a guessed one.
         self.birth_percentile: float = 50.0
         self.revision_percentile: float = 75.0
-        # Cumulative ache mass per chain (sum; count lives in chain_frequency).
+        # Cumulative ache mass per chain, and how many crystals it was summed over.
+        # The count is kept apart from chain_frequency because a fish saved before
+        # the gate read real heat has a frequency but no heat to average (#65).
         self.chain_ache_sum: Counter = Counter()
+        self.chain_ache_n: Counter = Counter()
         # chain_id -> bar it was refused at (evaluated-once record).
         self.refused: Dict[str, float] = {}
         # chain_ids that already used their single re-plead.
@@ -161,6 +164,7 @@ class GlyphEvolutionEngine:
                 # (0.01%/0.07% on a 17.6K store); this line is where it
                 # would go wrong, so this is where the warning lives.
                 self.chain_ache_sum[chain] += getattr(crystal, 'ache', 0.0) or 0.0
+                self.chain_ache_n[chain] += 1
 
             # Track individual operation usage
             for op in (crystal.top_operations if hasattr(crystal, 'top_operations') else []):
@@ -183,7 +187,7 @@ class GlyphEvolutionEngine:
 
     def _cumulative_avg(self, chain) -> float:
         """Cumulative average ache of a chain over its whole observed life."""
-        n = self.chain_frequency.get(chain, 0)
+        n = self.chain_ache_n.get(chain, 0)
         return (self.chain_ache_sum.get(chain, 0.0) / n) if n else 0.0
 
     def _percentile_bar(self, percentile: float) -> float:
@@ -194,7 +198,7 @@ class GlyphEvolutionEngine:
         note in __init__: scale-free, not time-invariant."""
         avgs = sorted(
             self._cumulative_avg(c)
-            for c, n in self.chain_frequency.items() if n >= self.min_frequency
+            for c, n in self.chain_ache_n.items() if n >= self.min_frequency
         )
         if not avgs:
             return self.ache_birth_threshold
@@ -224,6 +228,9 @@ class GlyphEvolutionEngine:
             if chain_id in self.evolved:
                 self.evolved[chain_id].usage_count += cycle_chains.get(chain, 0)
                 continue
+
+            if self.chain_ache_n.get(chain, 0) < self.min_frequency:
+                continue          # seen often, but its heat not read often enough yet
 
             avg = self._cumulative_avg(chain)
 
@@ -345,6 +352,7 @@ class GlyphEvolutionEngine:
             ],
             "chain_frequency": {">".join(k): v for k, v in self.chain_frequency.items()},
             "chain_ache_sum": {">".join(k): v for k, v in self.chain_ache_sum.items()},
+            "chain_ache_n": {">".join(k): v for k, v in self.chain_ache_n.items()},
             "refused": dict(self.refused),
             "repleaded": sorted(self.repleaded),
         }
@@ -377,10 +385,16 @@ class GlyphEvolutionEngine:
             self.cycle_count = int(state.get("cycle_count") or self.cycle_count)
             for k, v in (state.get("chain_frequency") or {}).items():
                 self.chain_frequency[tuple(k.split(">"))] = int(v)
-            for k, v in (state.get("chain_ache_sum") or {}).items():
-                self.chain_ache_sum[tuple(k.split(">"))] = float(v)
-            self.refused.update(state.get("refused") or {})
-            self.repleaded.update(state.get("repleaded") or [])
+            # A state without chain_ache_n was summed from the conserved total, one
+            # constant for every chain. Averages and bars from it would be compared
+            # with real heat, so they are left behind; words already coined stay.
+            if isinstance(state.get("chain_ache_n"), dict):
+                for k, v in (state.get("chain_ache_sum") or {}).items():
+                    self.chain_ache_sum[tuple(k.split(">"))] = float(v)
+                for k, v in state["chain_ache_n"].items():
+                    self.chain_ache_n[tuple(k.split(">"))] = int(v)
+                self.refused.update(state.get("refused") or {})
+                self.repleaded.update(state.get("repleaded") or [])
         except (TypeError, ValueError, AttributeError):
             pass
         return n
