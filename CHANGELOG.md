@@ -17,6 +17,16 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 - `converse` and `http` now keep memories the question quotes on a fish of any size. They build a word index after they
   start, on a slow background thread, so the first questions don't wait for it. Expect about 50 MB more memory on a fish
   with 90 MB of text. `LINAFISH_QUOTE_MAX_MB=0` turns the rule and the index off. Commands that run once never build it.
+- `linafish doctor --name X` says how much the fish grew in the last hour, 24 hours and 7 days, how old the newest memory
+  is and where it came from. Before, it gave only file sizes. `listen` ends with how many crystals it wrote and the last
+  id, and counts every kind of refusal. `eat` prints the last id.
+
+### Fixed
+
+- `LINAFISH_MAX_CRYSTALS` was ignored by `linafish eat` and by batches, which could grow a fish past its limit. They now
+  stop there and say how many passages were refused. `eat` exits with an error when the limit kept everything out.
+- `go` on 200 or more passages ignored the limit too, and on fewer it called refused passages "already held". It now keeps to
+  the limit and counts refused, already held and not kept apart.
 
 ## [2.5.3] - 2026-12-11
 

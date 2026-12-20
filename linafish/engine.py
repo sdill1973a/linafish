@@ -2584,7 +2584,7 @@ class FishEngine:
                 episode_id, episode_seq = decision.episode_id, decision.episode_seq
                 episode_kind = episode_kind or "stream"
 
-        if self.max_crystals is not None and len(self.fish.crystals) >= self.max_crystals:
+        if self._at_ceiling():
             return {"crystals_added": 0,
                     **({"gate_error": gate_error} if gate_error is not None else {}),
                     "total_crystals": len(self.fish.crystals),
@@ -2678,6 +2678,10 @@ class FishEngine:
     # EAT_MANY — batched in-memory ingest
     # -------------------------------------------------------------------
 
+    def _at_ceiling(self) -> bool:
+        """``max_crystals`` reached. Every way in asks this: eat, eat_many and eat_path (#86)."""
+        return self.max_crystals is not None and len(self.fish.crystals) >= self.max_crystals
+
     def eat_many(
         self,
         texts: List[str],
@@ -2764,6 +2768,10 @@ class FishEngine:
                     "total_crystals": len(self.fish.crystals),
                     "formations": len(self.formations),
                     "batch_size": 0, "sealed": True}
+        if self._at_ceiling():
+            return {"crystals_added": 0, "total_crystals": len(self.fish.crystals),
+                    "formations": len(self.formations), "batch_size": len(valid),
+                    "ceiling": self.max_crystals, "refused_at_ceiling": len(valid)}
 
         # Pre-assess on the full batch (first eat only).
         # The assessment gets the whole corpus at once — much better
@@ -2788,9 +2796,13 @@ class FishEngine:
         prev_total = len(self.fish.crystals)
         crystals_added = 0
         skipped_duplicates = 0
+        refused_at_ceiling = 0
         batch_succeeded = False
         try:
             for i, text in enumerate(valid):
+                if self._at_ceiling():
+                    refused_at_ceiling = len(valid) - i
+                    break
                 before = len(self.fish.crystals)
                 crystal = self.fish.crystallize_text(text, source=source, speaker=speaker)
                 if not crystal and getattr(self.fish, "_last_skip_reason", None) == "duplicate":
@@ -2833,6 +2845,8 @@ class FishEngine:
             "batch_size": len(valid),
             "skipped_duplicates": skipped_duplicates,
         }
+        if refused_at_ceiling:
+            out.update(ceiling=self.max_crystals, refused_at_ceiling=refused_at_ceiling)
         if drift is not None:
             out["drift"] = drift
         return out
@@ -2873,6 +2887,10 @@ class FishEngine:
 
         texts = [c.text for c in chunks if c.text and len(c.text.strip()) > 10]
         total = len(texts)
+        if self._at_ceiling():
+            return {"crystals_added": 0, "total_crystals": len(self.fish.crystals),
+                    "formations": len(self.formations),
+                    "ceiling": self.max_crystals, "refused_at_ceiling": total}
 
         # --- PRE-ASSESSMENT: screen the corpus before instruction ---
         # Run on the full batch. This is the universal screener.
@@ -2907,7 +2925,11 @@ class FishEngine:
         source_name = path.name if not path.is_dir() else str(path)
         new_crystals = []
         skipped_duplicates = 0
+        refused_at_ceiling = 0
         for i, text in enumerate(texts):
+            if self._at_ceiling():
+                refused_at_ceiling = total - i
+                break
             c = self.fish.crystallize_text(text, source=source_name, speaker=speaker)
             if c:
                 new_crystals.append(c)
@@ -2948,6 +2970,10 @@ class FishEngine:
             "formations": len(self.formations),
             "skipped_duplicates": skipped_duplicates,
         }
+        if new_crystals:
+            out["last_id"] = new_crystals[-1].id
+        if refused_at_ceiling:
+            out.update(ceiling=self.max_crystals, refused_at_ceiling=refused_at_ceiling)
         if drift is not None:
             out["drift"] = drift
         return out

@@ -1622,6 +1622,12 @@ def go(
     new_passages = 0
 
     sys.stderr = _Quiet(_real_stderr)
+    not_kept = {}           # why a passage was left out, duplicates aside (#86)
+
+    def _leave_out(reason):
+        if reason != "duplicate":
+            not_kept[reason or "no_signal"] = not_kept.get(reason or "no_signal", 0) + 1
+
     sys.stdout = _Quiet(_real_stdout)
     try:
         if total < 200:
@@ -1629,8 +1635,10 @@ def go(
             for i, text in enumerate(texts):
                 src = sources[i] if i < len(sources) else "doc"
                 _before = len(engine.fish.crystals)
-                engine.eat(text, source=src)
+                _ate = engine.eat(text, source=src)
                 new_passages += len(engine.fish.crystals) - _before
+                if len(engine.fish.crystals) == _before:
+                    _leave_out((_ate or {}).get("reason"))
 
                 if (i + 1) % max(1, total // 20) == 0 or i == total - 1:
                     pct = int((i + 1) / total * 100)
@@ -1662,9 +1670,13 @@ def go(
             all_crystals = []
             for i, text in enumerate(texts):
                 src = sources[i] if i < len(sources) else "doc"
-                c = engine.fish.crystallize_text(text, source=src)
+                # This loop goes round eat(), so it has to ask about the limit itself.
+                full = engine._at_ceiling()
+                c = None if full else engine.fish.crystallize_text(text, source=src)
                 if c:
                     all_crystals.append(c)
+                else:
+                    _leave_out("ceiling" if full else engine.fish._last_skip_reason)
 
                 if (i + 1) % max(1, total // 20) == 0 or i == total - 1:
                     pct = int((i + 1) / total * 100)
@@ -1734,8 +1746,18 @@ def go(
     # a run that could not read the folder must never be able to wear the
     # same sentence.
     # -----------------------------------------------------------------------
-    _already_held = total - new_passages
-    if new_passages == 0 and _already_held:
+    _refused = not_kept.pop("ceiling", 0)
+    _other = sum(not_kept.values())
+    _already_held = total - new_passages - _refused - _other
+    if _refused or _other:
+        _print(f"  {new_passages} new passages added; {_already_held} already "
+               f"held and skipped.")
+        if _refused:
+            _print(f"  {_refused} passages REFUSED: the fish is at its ceiling of "
+                   f"{engine.max_crystals} crystals (LINAFISH_MAX_CRYSTALS)")
+        for _why, _n in sorted(not_kept.items()):
+            _print(f"  {_n} not kept: {_why.replace('_', ' ')}")
+    elif new_passages == 0 and _already_held:
         _print(f"  Nothing new — all {_already_held} passages were already in "
                f"this fish. Re-running is safe; it does not re-eat.")
     elif _already_held:
