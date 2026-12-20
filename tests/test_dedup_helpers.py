@@ -930,5 +930,17 @@ class TestRevertReportsFailure(unittest.TestCase):
                              f"a valid revert must still succeed: {p.stderr[-200:]}")
 
 
+class TestWhitespaceIsWhatTheRegexCalledWhitespace(unittest.TestCase):
+    r"""split() replaced re.sub(r"\s+") for speed (#25). The two must agree on every character."""
+
+    def test_every_character(self):
+        import re
+        import sys
+        for lo in range(0, sys.maxunicode + 1, 4096):
+            text = "x".join(map(chr, range(lo, min(lo + 4096, sys.maxunicode + 1))))
+            old = re.sub(r"\s+", " ", text.lower()).strip()
+            self.assertEqual(normalize_for_dedup(text), old, f"differs in the block at U+{lo:04X}")
+
+
 if __name__ == "__main__":
     unittest.main()
