@@ -46,6 +46,7 @@ class FishListener:
         self._prev_formations = set()
         self._exchange_count = 0
         self._skipped_count = 0
+        self._quiet_repeats = False
 
         # Track formation names for change detection
         if self.engine.formations:
@@ -59,7 +60,8 @@ class FishListener:
         self.running = False
 
     def _is_duplicate(self, text: str, speaker: str = None) -> bool:
-        key = text[:500] + (f"\x1f{speaker}" if speaker else "")
+        # The whole text: two long texts that open alike are not the same text (#54).
+        key = text + (f"\x1f{speaker}" if speaker else "")
         h = hashlib.md5(key.encode("utf-8", errors="replace")).hexdigest()
         if h in self._content_hashes:
             return True
@@ -121,6 +123,20 @@ class FishListener:
         channel = parts[1] if len(parts) >= 2 else "unknown"
         self.feed(payload, source=f"mqtt://{sender}/{channel}")
 
+    def _feed_file(self, path, source: str):
+        """Feed a file passage by passage, so a file that grew gives only what is new (#54)."""
+        from .ingest import ingest_file, read_user_text
+        passages = [c.text for c in ingest_file(path)] or [read_user_text(path)]
+        before = self._skipped_count
+        self._quiet_repeats = True          # a long file saved once more is one line, not one per passage
+        try:
+            for text in passages:
+                self.feed(text, source=source)
+        finally:
+            self._quiet_repeats = False
+        if self._skipped_count > before:
+            print(f"  [{source}] {self._skipped_count - before} passages already held")
+
     def feed(self, text: str, source: str = "listen", speaker: str = None):
         """Feed one text through the engine (or school if set)."""
         from .crystallizer_v3 import clean_speaker
@@ -139,7 +155,8 @@ class FishListener:
             # silently, so a feeder resending the same message inside one
             # session logged nothing at all. Same silence, one layer up.
             self._skipped_count += 1
-            print(f"  [{source}] skipped — already eaten this session")
+            if not self._quiet_repeats:
+                print(f"  [{source}] skipped — already eaten this session")
             return
 
         self._exchange_count += 1
@@ -208,6 +225,8 @@ class FishListener:
         }.get(reason, f"not eaten — {reason}" if reason else "not eaten — reason not reported")
         if reason == "duplicate":
             self._skipped_count += 1
+            if self._quiet_repeats:
+                return
         print(f"  [{source}] {wording} (total: {total}c {fcount}f)")
 
     # -------------------------------------------------------------------
@@ -320,11 +339,7 @@ class FishListener:
                 if fstr not in seen or mtime > seen[fstr]:
                     seen[fstr] = mtime
                     try:
-                        from .ingest import read_user_text
-                        text = read_user_text(f)
-                        if len(text) >= self.min_length:
-                            source = f"folder://{f.relative_to(folder)}"
-                            self.feed(text, source=source)
+                        self._feed_file(f, f"folder://{f.relative_to(folder)}")
                     except Exception as e:
                         print(f"  Error reading {f.name}: {e}")
 

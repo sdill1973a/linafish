@@ -12,6 +12,13 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ## [Unreleased]
 
+### Fixed
+
+- `watch` ate a whole file again each time it was saved, so a journal you add to every day was stored over and over. It now
+  takes only the passages the fish doesn't hold, says how many were new, and names a file it could not read.
+- `listen` on a folder lost what you added to the end of a file. Its repeat check read only the first 500 characters, so a
+  longer file that grew looked like a repeat. It now compares whole passages and takes the new ones.
+
 ## [2.5.3] - 2026-12-11
 
 ### Fixed
