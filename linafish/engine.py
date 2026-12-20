@@ -919,14 +919,16 @@ class FishEngine:
         f = self.fish
         if f.vectors_stale or not self._has_basis():
             return
-        cs = [c for c in f.crystals if c.text and c.mi_vector and c.source != ORIGIN_SOURCE]
+        cs = [c for c in f.crystals
+              if c.text and c.source != ORIGIN_SOURCE and c.mi_vector and any(c.mi_vector)]
         step = max(1, len(cs) // sample)
         gammas = []
         for c in cs[::step][:sample]:
             try:
                 fresh = f.vectorizer.mi_ache_vector(c.text, f.vocab)
-                if any(fresh):
-                    gammas.append(float(gamma(c.mi_vector, fresh)))
+                # All zeros against a stored vector that is not: the basis knows none of it
+                # (an empty basis does this to every text). That is 0.0, not "cannot say".
+                gammas.append(float(gamma(c.mi_vector, fresh)) if any(fresh) else 0.0)
             except Exception:
                 continue
         if len(gammas) < least:

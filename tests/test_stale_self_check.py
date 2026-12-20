@@ -84,3 +84,24 @@ def test_the_mark_does_not_stop_a_small_fish_mending_itself(tmp_path):
         e.eat(t, source="notes")
     assert e.fish.vectors_stale is None
     assert e.taste_dict(GARDEN[0], no_heat=True)["matches"][0]["text"].startswith(GARDEN[0][:30])
+
+
+def test_empty_basis_is_marked(tmp_path):
+    """A vocabulary over an empty basis: every fresh vector is zeros. The furthest out of step
+    a fish can be, so it must count as 0.0 and not be skipped as "nothing to compare"."""
+    _grown(tmp_path, 6)
+    f = tmp_path / "mi_vectorizer.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    for k, v in d.items():
+        if isinstance(v, dict) and k in ("token_counts", "pair_counts", "doc_freq", "df"):
+            d[k] = {}
+    d["doc_count"] = 0
+    for k in ("total_tokens", "total_pairs"):
+        if k in d:
+            d[k] = 0
+    f.write_text(json.dumps(d), encoding="utf-8")
+    e = FishEngine(state_dir=tmp_path, name="t")
+    assert e.fish.vectorizer.doc_count == 0 and e.fish.vocab
+    c = next(c for c in e.fish.crystals if c.text and any(c.mi_vector or []))
+    assert not any(e.fish.vectorizer.mi_ache_vector(c.text, e.fish.vocab))   # the case itself
+    assert e.fish.vectors_stale and e.fish.vectors_stale["reason"] == FishEngine.OUT_OF_STEP
