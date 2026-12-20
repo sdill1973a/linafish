@@ -523,6 +523,57 @@ class FishEngine:
                 return c
         return None
 
+    def name_speakers(self, names: Dict[str, str], overwrite: bool = False) -> dict:
+        """Say who spoke, on crystals the fish already holds (linafish#127).
+
+        ``names`` is ``{crystal id: speaker}``. Only ``speaker`` changes: text, vector, source,
+        source_mind and ranking stay, and on disk every other byte does. Nothing is inferred; the
+        caller decides each one.
+        An existing speaker is left alone unless ``overwrite``.
+
+        Returns ``{"named", "unchanged", "kept", "missing", "ambiguous"}``: the last three are
+        lists of ids. ``kept`` already had another speaker; ``missing`` is not in this fish;
+        ``ambiguous`` is an id more than one crystal carries, so none of them is touched.
+        """
+        from .crystallizer_v3 import _content_hash, clean_speaker
+        out = {"named": 0, "unchanged": 0, "kept": [], "missing": [], "ambiguous": []}
+        wanted = {str(i): clean_speaker(s) for i, s in names.items()}
+        blank = sorted(i for i, s in wanted.items() if s is None)
+        if blank:
+            raise ValueError(f"no speaker given for {len(blank)} id(s), first: {blank[0]!r}")
+        with self._eat_lock:
+            held: Dict[str, list] = {}
+            for c in self.fish.crystals:
+                if c.id in wanted:
+                    held.setdefault(c.id, []).append(c)
+            changed = []
+            for cid, speaker in wanted.items():
+                found = held.get(cid, [])
+                if not found:
+                    out["missing"].append(cid)
+                elif len(found) > 1:
+                    out["ambiguous"].append(cid)
+                elif found[0].speaker == speaker:
+                    out["unchanged"] += 1
+                elif found[0].speaker and not overwrite:
+                    out["kept"].append(cid)
+                else:
+                    changed.append((found[0], found[0].speaker, speaker))
+            if changed:
+                for c, _, speaker in changed:
+                    c.speaker = speaker
+                try:
+                    self.fish.name_in_log({c.id: speaker for c, _, speaker in changed})
+                except BaseException:
+                    for c, old, _ in changed:       # memory says what the file says
+                        c.speaker = old
+                    raise
+                if self.fish.dedupe:
+                    self.fish._seen_hashes = {
+                        _content_hash(c.text, c.speaker) for c in self.fish.crystals if c.text}
+            out["named"] = len(changed)
+        return out
+
     def set_origin(self, built_by: str, why: str = "", holds: str = "",
                     when: Optional[str] = None) -> Crystal:
         """Record crystal zero: who built this fish, when, why, what it
