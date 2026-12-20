@@ -593,6 +593,7 @@ def serve_converse(
     signal.signal(signal.SIGINT, _flush_on_shutdown)
 
     ConverseHandler.engine = engine
+    engine.warm_index()                  # quotes found at any size of fish (#141); on its own thread
     ConverseHandler.mind_name = mind
     ConverseHandler.auth_token = token
     ConverseHandler.expose_full_sources = expose_full_sources
