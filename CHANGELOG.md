@@ -25,9 +25,13 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 - `go` on 200 or more passages ignored the limit too, and on fewer it called refused passages "already held". It now keeps to
   the limit and counts refused, already held and not kept apart.
 - `watch` ate a whole file again each time it was saved, so a journal you add to every day was stored over and over. It now
-  takes only the passages the fish doesn't hold, says how many were new, and names a file it could not read.
+  takes only the passages the fish doesn't hold, says how many were new, and names a file it could not read. At the start
+  it says how many files changed while it wasn't running, and the command that takes them in.
 - `listen` on a folder lost what you added to the end of a file. Its repeat check read only the first 500 characters, so a
   longer file that grew looked like a repeat. It now compares whole passages and takes the new ones.
+- Reading a text or markdown file dropped every paragraph of 20 characters or fewer, so "I said no." never reached the fish. A
+  short paragraph now joins the one before it, or the one after if it comes first. If you feed a file again that the fish
+  already holds, the passages that gained a short line are taken in as new, once.
 
 ## [2.5.3] - 2026-12-11
 

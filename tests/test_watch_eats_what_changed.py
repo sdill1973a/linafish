@@ -2,6 +2,8 @@
 import os
 from types import SimpleNamespace
 
+import pytest
+
 from linafish import __main__ as cli
 
 ONE = "The garden needs water and the tomato plants need string before the weekend storm."
@@ -105,3 +107,50 @@ def test_watch_says_when_the_fish_is_full(tmp_path, monkeypatch, capsys):
     (src / "a.md").write_text(ONE, encoding="utf-8")
     out, rows = _watch(monkeypatch, capsys, src, tmp_path / "fish", (src / "b.md", TWO))
     assert len(rows) == 1 and "+0 new, 0 already held, 1 REFUSED at the size limit" in out
+
+
+SHORT = ["I said no.", "Sat. Quiet.", "Amy called. She is well.", "He died on the fourth of May, 1998."]
+
+
+@pytest.mark.parametrize("how", [_watch, _listen])
+@pytest.mark.parametrize("where", ["among", "first"])
+@pytest.mark.parametrize("head", ["", "## Friday\n\n"])
+def test_a_short_paragraph_is_kept(tmp_path, monkeypatch, capsys, how, where, head):
+    """Dropped without a word before: 20 characters or fewer by the reader, under 30 by listen."""
+    src = tmp_path / "src"
+    src.mkdir()
+    parts = [x for s, long in zip(SHORT, (ONE, TWO, THREE, ONE + " Again.")) for x in (s, long)]
+    if where == "among":
+        parts = [TWO + " Early."] + parts
+    _, texts = how(monkeypatch, capsys, src, tmp_path / "fish", (src / "day.md", head + "\n\n".join(parts)))
+    for s in SHORT:
+        assert sum(s in t for t in texts) == 1, s
+
+
+def test_short_lines_join_and_marks_and_bare_headings_stay_out(tmp_path):
+    from linafish.ingest import ingest_file
+    f = tmp_path / "a.txt"
+    f.write_text(f"No.\n\n{ONE}\n\n* * *\n\nYes.\n\n{TWO}", encoding="utf-8")
+    assert [c.text for c in ingest_file(f)] == [f"No.\n\n{ONE}\n\nYes.", TWO]
+    f = tmp_path / "b.md"
+    f.write_text(f"# Notes\n\n## Fri\n\n{ONE}\n\n## Sat\n\nQuiet.\n\n## Sun\n\n## Mon\n\n{TWO}", encoding="utf-8")
+    assert [c.text for c in ingest_file(f)] == [f"## Fri\n\n{ONE}\n\n## Sat\n\nQuiet.", f"## Mon\n\n{TWO}"]
+    f = tmp_path / "c.txt"
+    f.write_text("One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.", encoding="utf-8")
+    assert " ".join(c.text for c in ingest_file(f)).split() == ["One.", "Two.", "Three.", "Four.", "Five."]
+    f.write_text("One.\n\nTwo.", encoding="utf-8")
+    assert ingest_file(f) == []                     # eat_path then takes the whole text, as before
+
+
+def test_watch_says_what_changed_while_it_was_off(tmp_path, monkeypatch, capsys):
+    src, fish = tmp_path / "src", tmp_path / "fish"
+    src.mkdir()
+    (src / "a.md").write_text(ONE, encoding="utf-8")
+    out, _ = _watch(monkeypatch, capsys, src, fish)
+    assert "changed since" not in out
+    os.utime(src / "a.md", (1_000_000_000, 1_000_000_000))
+    (src / "b.md").write_text(TWO, encoding="utf-8")
+    os.utime(src / "b.md", (2_100_000_000, 2_100_000_000))
+    out, rows = _watch(monkeypatch, capsys, src, fish)
+    assert "1 files changed since this fish last grew" in out and f"eat {src} -n t --state-dir {fish}" in out
+    assert len(rows) == 1

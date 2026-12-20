@@ -663,6 +663,7 @@ def cmd_watch(args):
     print(f"  Fish: {engine.fish_file}")
 
     # Initial eat if fish is empty
+    last_grew = engine.crystals[-1].ts if engine.crystals else ""
     if not engine.crystals:
         print(f"  First feed...")
         result = engine.eat_path(source)
@@ -675,6 +676,14 @@ def cmd_watch(args):
                 seen[str(f)] = f.stat().st_mtime
             except OSError:
                 pass
+    try:
+        since = datetime.fromisoformat(last_grew.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        since = None
+    missed = sum(m > since for m in seen.values()) if since else 0
+    if missed:                  # said, not eaten: this folder may never have been meant for this fish
+        print(f"  {missed} files changed since this fish last grew. To take them in: "
+              f"linafish eat {source} -n {name}" + (f" --state-dir {state_dir}" if state_dir else ""))
 
     try:
         while True:

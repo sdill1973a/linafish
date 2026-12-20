@@ -129,17 +129,20 @@ class FishListener:
         """Feed a file passage by passage, so a file that grew gives only what is new (#54)."""
         from .ingest import ingest_file, read_user_text
         passages = [c.text for c in ingest_file(path)] or [read_user_text(path)]
+        if sum(map(len, passages)) < self.min_length:       # the floor judges the file, not each passage
+            self._refused["too_short"] = self._refused.get("too_short", 0) + 1
+            return
         before = self._skipped_count
         self._quiet_repeats = True          # a long file saved once more is one line, not one per passage
         try:
             for text in passages:
-                self.feed(text, source=source)
+                self.feed(text, source=source, min_length=0)
         finally:
             self._quiet_repeats = False
         if self._skipped_count > before:
             print(f"  [{source}] {self._skipped_count - before} passages already held")
 
-    def feed(self, text: str, source: str = "listen", speaker: str = None):
+    def feed(self, text: str, source: str = "listen", speaker: str = None, min_length: int = None):
         """Feed one text through the engine (or school if set)."""
         from .crystallizer_v3 import clean_speaker
         speaker = clean_speaker(speaker or self._extract_speaker(text) or self.speaker)
@@ -149,7 +152,7 @@ class FishListener:
             self._refused["heartbeat"] += 1
             print(f"  [{source}] refused — heartbeat/status ping")
             return
-        if len(text) < self.min_length:
+        if len(text) < (self.min_length if min_length is None else min_length):
             self._refused["too_short"] = self._refused.get("too_short", 0) + 1
             return
         if self._is_duplicate(text, speaker):
