@@ -61,6 +61,7 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 - The phase label in `/health`, `meditate`, `emerge` and the logs says what was counted. Phase 2 read "Self-Authorship"; it
   now reads "new operations, over 10% self-reflection". A book about whaling reached the old label as easily as the
   *Meditations* did (#41). The phase numbers and the keys are the same. In `emerge`, `emergent:` is `self-reflection led:`.
+  The maintenance line in the log gives the phase number instead of a label.
 
 ### Removed
 
