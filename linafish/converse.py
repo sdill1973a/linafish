@@ -77,6 +77,12 @@ class ConverseHandler(BaseHTTPRequestHandler):
         self._respond(401, json.dumps({"error": "unauthorized"}), "application/json")
         return False
 
+    def _from_this_machine(self) -> bool:
+        """Is the caller on loopback? A proxy or an ssh forward on this machine looks local too: use a token there."""
+        import ipaddress
+        ip = ipaddress.ip_address(self.client_address[0].split("%")[0])
+        return (getattr(ip, "ipv4_mapped", None) or ip).is_loopback
+
     def do_GET(self):
         if not self._check_auth():
             return
@@ -185,20 +191,23 @@ class ConverseHandler(BaseHTTPRequestHandler):
             # Accept crystals from another mind
             crystals = body if isinstance(body, list) else [body]
             eaten = 0
+            dropped = 0
             for c in crystals:
                 text = c.get("text", "")
                 source_mind = c.get("source_mind", c.get("from", "unknown"))
                 source = c.get("source", "converse")
                 if text and len(text.strip()) > 10:
-                    self.engine.eat(text, source=source, source_mind=source_mind,
-                                    speaker=c.get("speaker"),
-                                    episode_id=c.get("episode_id"), episode_seq=c.get("episode_seq"),
-                                    episode_kind=c.get("episode_kind"))
+                    r = self.engine.eat(text, source=source, source_mind=source_mind,
+                                        speaker=c.get("speaker"),
+                                        episode_id=c.get("episode_id"), episode_seq=c.get("episode_seq"),
+                                        episode_kind=c.get("episode_kind"))
                     eaten += 1
+                    dropped += r.get("chars_dropped", 0)
             self._respond(200, json.dumps({
                 "accepted": eaten,
                 "total_crystals": len(self.engine.crystals),
                 "formations": len(self.engine.formations),
+                **({"chars_dropped": dropped} if dropped else {}),
             }), "application/json")
 
         elif parsed.path == "/eat":
@@ -245,6 +254,24 @@ class ConverseHandler(BaseHTTPRequestHandler):
             else:
                 self._respond(200, self.engine.taste(
                     text, top=top, no_heat=body.get("no_heat")))
+
+        elif parsed.path == "/speakers":
+            # {"names": {crystal id: speaker}, "overwrite": false} (linafish#127). A served fish
+            # has one writer, so naming what it holds has to come through here.
+            # Filling in a missing name is open to whoever may eat. Changing one needs the token, or this machine.
+            if body.get("overwrite") and not (self.auth_token or self._from_this_machine()):
+                self._respond(403, json.dumps({"error": "overwrite needs a token (--token), or a caller on this machine"}), "application/json")
+                return
+            names = body.get("names")
+            if not isinstance(names, dict) or not names:
+                self._respond(400, json.dumps({"error": "names must be {crystal id: speaker}"}), "application/json")
+                return
+            try:
+                result = self.engine.name_speakers(names, overwrite=body.get("overwrite") is True)
+            except (ValueError, RuntimeError) as exc:
+                self._respond(400, json.dumps({"error": str(exc)}), "application/json")
+                return
+            self._respond(200, json.dumps(result), "application/json")
 
         elif parsed.path == "/recall_episodic":
             self._handle_recall_episodic(body)
@@ -593,6 +620,7 @@ def serve_converse(
     signal.signal(signal.SIGINT, _flush_on_shutdown)
 
     ConverseHandler.engine = engine
+    engine.warm_index()                  # quotes found at any size of fish (#141); on its own thread
     ConverseHandler.mind_name = mind
     ConverseHandler.auth_token = token
     ConverseHandler.expose_full_sources = expose_full_sources

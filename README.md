@@ -99,6 +99,11 @@ linafish watch ~/journal -n my-writing          # a folder: eat what changes
 linafish listen stdin -n my-writing             # pipe text in
 ```
 
+A fish fed only documents, after the fact, is a reference shelf. To have it steer your AI, feed it as you go: run
+`watch` or `listen` on what you write, or have a hook post each finished turn to `/eat` on a running server. Is it landing?
+`linafish doctor --name my-writing` says how many memories came in over the last hour, 24 hours and 7 days, and where the
+newest came from.
+
 Patterns that keep returning become **formations**, and `linafish whisper -n my-writing` tells you
 when it notices a new one. Each formation is read through eight modes: knowing, testing, structuring,
 relating, wanting, specializing, acting, reflecting. The modes are this project's lens, not a validated
