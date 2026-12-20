@@ -55,6 +55,9 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 - Opening a large fish is faster. Filing 24,000 memories into formations took 3.1 seconds and now takes 1.8, with the same
   result.
+- The formative log's `r_n_delta` is now `crystals_per_formation_delta`, which is what it always measured. It was logged
+  beside `r_n`, the share of crystals that couple, and was never the change in it. Entries already in a log keep the old
+  name. `DeltaReport.r_n_delta` in `metrics.py` really is the change in its own `r_n` and stays as it was. (#41)
 
 ## [2.5.3] - 2026-12-11
 
