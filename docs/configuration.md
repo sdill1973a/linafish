@@ -262,6 +262,11 @@ Every setting the package reads from the environment. Unset means the default.
 | `LINAFISH_NO_HEAT` | unset | `1`/`true`: the engine is an ambient reader — it never writes on its own. |
 | `LINAFISH_EXPOSE_FULL_SOURCES` | unset | `1`/`true`: the converse server's `/moment/<episode_id>` returns untruncated episode source. Off by default because it is the highest-fidelity surface the fish has. |
 | `LINAFISH_MAX_PAIR_COUNTS` | engine default | Cap on the co-occurrence pair table. Truncation is reported at save, never silent. |
+| `LINAFISH_LEARNER_ON_DISK` | `1` | A large learner keeps its word pairs in a file on disk. `0` keeps every learner in memory. |
+| `LINAFISH_LEARNER_DISK_MIN` | `100000` | A learner moves to disk only when it holds more pairs than this, and more than `LINAFISH_MAX_PAIR_COUNTS`. |
+| `LINAFISH_QUOTE_MAX_MB` | `40` | Millions of characters of crystal text up to which `taste` looks for memories the question quotes without an index. `converse` and `http` build an index and do it at any size. `0` turns the rule and the index off. |
+| `LINAFISH_SLIM_BASIS` | `1` | A fish with a fixed vocabulary loads only the word pairs it scores with. `0` loads them all. |
+| `LINAFISH_REVEC_SYNC_MAX` | `2000` | Fish with this many crystals or more are marked stale when the basis changes, instead of being re-vectorized on the spot. `linafish revectorize` catches them up. |
 | `LINAFISH_MESSAGES_FILE` | `<state_dir>/messages.jsonl` | Override the HTTP server's messages file path (absolute path). |
 | `LINAFISH_MQTT_USER` / `_PASS` | unset | Broker credentials for `room` and for the guppy's publish. |
 | `LINAFISH_MQTT_HOST` / `_PORT` | unset / `1883` | Broker for the guppy's publish only. `room` takes its broker from `--broker` / `--port`. `listen mqtt://…` reads none of these: it takes host, port and optional `user:pass@` from its URL. |
