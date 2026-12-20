@@ -46,6 +46,11 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 - The same text could get a different thought chain, or a different fifth keyword, each time Python started, because tied
   scores were settled by the order of a set. Ties now always settle the same way.
 
+### Changed
+
+- Opening a large fish is faster. Filing 24,000 memories into formations took 3.1 seconds and now takes 1.8, with the same
+  result.
+
 ## [2.5.3] - 2026-12-11
 
 ### Fixed
