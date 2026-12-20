@@ -17,6 +17,9 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 - `linafish doctor --name X` says how much the fish grew in the last hour, 24 hours and 7 days, how old the newest memory
   is and where it came from. Before, it gave only file sizes. `listen` ends with how many crystals it wrote and the last
   id, and counts every kind of refusal. `eat` prints the last id.
+- When a text is longer than one crystal holds (32,768 characters), the result of `eat` says how many were left out, as
+  `chars_dropped`. It's there in Python, over HTTP on `/eat` and `/crystals`, and over MCP. Before, only the log said it.
+  Files aren't affected: they are split into short passages first.
 
 ### Fixed
 

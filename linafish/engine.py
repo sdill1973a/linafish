@@ -48,7 +48,7 @@ from .crystallizer_v3 import (
     crystallize as v3_crystallize,
     gamma,
     gamma_scan,
-    CANONICAL_SEED_SET, MAX_CRYSTAL_TEXT, PROTECTED_VOCAB, protected_vocab)
+    CANONICAL_SEED_SET, MAX_CRYSTAL_TEXT, PROTECTED_VOCAB, chars_past_cap, protected_vocab)
 from .formations import (
     detect_formations, hierarchical_merge, formations_to_codebook_text,
     Formation, interpret_formation, formation_rank_key,
@@ -2577,6 +2577,8 @@ class FishEngine:
                 "total_crystals": len(self.fish.crystals),
                 "formations": len(self.formations),
             }
+            if chars_past_cap(text):
+                result["chars_dropped"] = chars_past_cap(text)
             if not repersisted:
                 result["repersisted"] = False
             if gate_error is not None:
@@ -2708,6 +2710,7 @@ class FishEngine:
         crystals_added = 0
         skipped_duplicates = 0
         refused_at_ceiling = 0
+        chars_dropped = 0
         batch_succeeded = False
         try:
             for i, text in enumerate(valid):
@@ -2723,6 +2726,7 @@ class FishEngine:
                     self._last_source = source
                     self._last_new_crystals = len(self.fish.crystals) - before
                     crystals_added += self._last_new_crystals
+                    chars_dropped += chars_past_cap(text)
                     # §RECOUPLE.IN.PLACE — file each new crystal into its
                     # formation by grammar address. Per-crystal O(1); no-op
                     # when addressed_formations=False.
@@ -2756,6 +2760,8 @@ class FishEngine:
             "batch_size": len(valid),
             "skipped_duplicates": skipped_duplicates,
         }
+        if chars_dropped:
+            out["chars_dropped"] = chars_dropped
         if refused_at_ceiling:
             out.update(ceiling=self.max_crystals, refused_at_ceiling=refused_at_ceiling)
         if drift is not None:
