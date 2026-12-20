@@ -12,6 +12,12 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ## [Unreleased]
 
+### Added
+
+- `converse` and `http` now keep memories the question quotes on a fish of any size. They build a word index after they
+  start, on a slow background thread, so the first questions don't wait for it. Expect about 50 MB more memory on a fish
+  with 90 MB of text. `LINAFISH_QUOTE_MAX_MB=0` turns the rule and the index off. Commands that run once never build it.
+
 ## [2.5.3] - 2026-12-11
 
 ### Fixed
