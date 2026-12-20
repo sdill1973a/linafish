@@ -369,6 +369,7 @@ class FishEngine:
         # First and only load — against name-scoped paths, never
         # against the shared defaults.
         self.fish._load_state()
+        self._check_in_step()
 
         # living_vocab: durable per-fish append-only-growth mode. The
         # kwarg can turn it ON (and it persists via _save_state); it
@@ -954,6 +955,39 @@ class FishEngine:
                 "stale": bool(f.vectors_stale), "drift": drift, "reason": reason, "failed": failed,
                 "crystals_revectorized": done}
 
+    OUT_OF_STEP = "stored vectors do not match the basis"
+
+    def _check_in_step(self, sample: int = 20, least: int = 5, floor: float = 0.9) -> None:
+        """On load: are the stored vectors really in this fish's own basis? (#138)
+
+        Every other path sets ``vectors_stale`` where the basis changes. A fish that was already
+        out of step when it was opened had nothing to set it: it reported healthy while taste
+        gave nearly the same crystals to any question. So measure it: vectorize a few stored
+        texts again in the basis and compare with what is stored. In step, gamma is 1.0.
+
+        Marks in memory only, never rewrites. Too few crystals to judge: no mark.
+        """
+        f = self.fish
+        if f.vectors_stale or not self._has_basis():
+            return
+        cs = [c for c in f.crystals
+              if c.text and c.source != ORIGIN_SOURCE and c.mi_vector and any(c.mi_vector)]
+        step = max(1, len(cs) // sample)
+        gammas = []
+        for c in cs[::step][:sample]:
+            try:
+                fresh = f.vectorizer.mi_ache_vector(c.text, f.vocab)
+                # All zeros against a stored vector that is not: the basis knows none of it
+                # (an empty basis does this to every text). That is 0.0, not "cannot say".
+                gammas.append(float(gamma(c.mi_vector, fresh)) if any(fresh) else 0.0)
+            except Exception:
+                continue
+        if len(gammas) < least:
+            return
+        mid = sorted(gammas)[len(gammas) // 2]
+        if mid < floor:
+            f.vectors_stale = self._stale_record(self.OUT_OF_STEP, round(mid, 4))
+
     def _stale_record(self, reason: str, drift: Optional[float]) -> dict:
         from datetime import datetime, timezone
         return {"since_epoch": self.fish.epoch, "reason": reason,
@@ -985,7 +1019,8 @@ class FishEngine:
         """
         import math
         f = self.fish
-        if f.vectors_stale:
+        if f.vectors_stale and not (f.vectors_stale.get("reason") == self.OUT_OF_STEP
+                                    and len(f.crystals) < self.revec_sync_max):
             return None          # the answer is already known and already told
         live, basis = f.live_vectorizer, f.vectorizer
         last = f.last_drift_check_docs if f.last_drift_check_docs is not None else basis.doc_count
