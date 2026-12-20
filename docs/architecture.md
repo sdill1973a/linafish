@@ -111,6 +111,7 @@ class Crystal:
     ts: str                    # ISO timestamp
     text: str                  # source text (capped at MAX_CRYSTAL_TEXT = 32768 chars)
     source: str                # file path or label
+    speaker: Optional[str]     # whose words, as given when eaten; never guessed
     mi_vector: List[float]     # MI-based vector (length = vocabulary)
     resonance: List[float]     # runtime alias for mi_vector; not persisted
     keywords: List[str]        # top tokens by MI contribution
@@ -255,6 +256,7 @@ Stdlib-only HTTP server. Zero dependencies.
 | `/boot` | GET | AI primer + formations (full warm-boot payload) |
 | `/health` | GET | Engine stats as JSON |
 | `/eat` | POST | Feed text: `{"text": "...", "source": "..."}` |
+| `/speakers` | POST | Name who said it on crystals already held |
 | `/taste` | POST | Cross-corpus match: `{"text": "...", "top": 5}` |
 | `/match` | POST | Tight recall (higher threshold than taste) |
 | `/fish` | GET | Raw fish.md contents |

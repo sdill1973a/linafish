@@ -250,7 +250,7 @@ linafish diff -n my-writing              # what changed since yesterday
 linafish watch ~/journal
 ```
 
-Point it at a folder. Walk away. The fish watches for new files and eats them automatically. Your portrait updates while you sleep.
+Point it at a folder. Walk away. The fish watches for new files and eats them automatically. When you add to a file it has already eaten, it takes only the new passages. Your portrait updates while you sleep.
 
 ### Listen Mode (The Fish in the Stream)
 

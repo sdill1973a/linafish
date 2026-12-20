@@ -82,6 +82,11 @@ Content-Type: application/json
 
 All POST endpoints require the `Content-Type: application/json` header.
 
+Say whose words they are with `"speaker"`: `{"text": "...", "speaker": "Maria"}`.
+If you leave it out, it reads `unknown`; nothing is guessed. Use your own name
+for what you wrote and your user's name for what they said, so your words never
+come back later as theirs.
+
 This closes the learning loop. Your user's next session — or a different AI
 on a different day — inherits what you just learned. **Do this at the end of
 any conversation where something real happened.** It is how linafish grows.
@@ -192,6 +197,7 @@ and crystal-dump routes.
 | `GET` | `/crystals` | Full crystal dump — use sparingly |  | ✓ |
 | `POST` | `/taste` | Semantic query, returns the top crystals (`{"text": "...", "top": 5}`) | ✓ | ✓ |
 | `POST` | `/eat` | Deposit new text as a crystal | ✓ | ✓ |
+| `POST` | `/speakers` | Name who said it on crystals already held (`{"names": {"<crystal id>": "Maria"}}`) | ✓ | ✓ |
 | `POST` | `/crystals` | Bulk crystal push — federation sync |  | ✓ |
 | `POST` | `/recall_episodic` | Moment-with-context retrieval (payload key `text`, not `query`) |  | ✓ |
 | `GET` | `/moment/<id>` | Full episode source — privacy-gated, off by default |  | ✓ |
