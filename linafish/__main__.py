@@ -2070,7 +2070,7 @@ def cmd_hunt(args):
 def cmd_emerge(args):
     """Measure emergence metrics on a fish — ν, μ, ρ, Ψ, phase classification."""
     from .engine import FishEngine
-    from .emergence import compute_emergence, emergence_gradient, collective_snt, EmergenceMetrics, _crystal_ops
+    from .emergence import compute_emergence, emergence_gradient, collective_snt, EmergenceMetrics, PHASE_LABELS, _crystal_ops
 
     state_dir = Path(args.state_dir).expanduser() if args.state_dir else None
     engine = FishEngine(
@@ -2130,14 +2130,14 @@ def cmd_emerge(args):
         if not m:
             continue
         name = getattr(f, "name", f"formation_{fid}")
-        phase_label = ["Compositional", "Semantic Novelty", "Self-Authorship", "Recursive Becoming"][m.phase]
+        phase_label = PHASE_LABELS[m.phase]
         print(f"  {name}")
         print(f"    nu  (novelty):       {m.novelty_degree:.3f}")
         print(f"    mu  (meta-density):  {m.meta_density:.3f}")
         print(f"    rho (self-ref):      {m.self_ref_density:.3f}")
         print(f"    Psi (mutation rate): {m.mutation_rate:.3f}")
         print(f"    phase:               {m.phase} ({phase_label})")
-        print(f"    emergent:            {'yes' if m.is_emergent else 'no'}")
+        print(f"    self-reflection led: {'yes' if m.is_emergent else 'no'}")
         if m.novel_operations:
             print(f"    novel ops:           {', '.join(m.novel_operations[:8])}")
         print()

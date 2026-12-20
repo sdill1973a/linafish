@@ -87,7 +87,7 @@ except ImportError:
 
 try:
     from .emergence import (
-        emergence_gradient, collective_snt, _crystal_ops,
+        emergence_gradient, collective_snt, _crystal_ops, PHASE_LABELS,
         EmergenceMetrics,
     )
     HAS_EMERGENCE = True
@@ -95,6 +95,7 @@ except ImportError:
     HAS_EMERGENCE = False
     emergence_gradient = None
     collective_snt = None
+    PHASE_LABELS = None
     _crystal_ops = None
     EmergenceMetrics = None
 
@@ -3295,7 +3296,7 @@ class FishEngine:
                     f"  [emergence] Phase {emergence['highest_phase']} "
                     f"({emergence['highest_phase_label']}) — "
                     f"collective SNT={emergence['collective_snt']}, "
-                    f"emergent formations: {emergence['emergent_count']}"
+                    f"self-reflection formations: {emergence['meta_dominant_count']}"
                 )
 
         if tracker_delta is not None and self.tracker is not None and self.tracker.snapshots:
@@ -4338,12 +4339,11 @@ class FishEngine:
                 meta_dominant.append(getattr(f, "name", str(fid)))
 
         highest_phase = max((m.phase for m in grad.values()), default=0)
-        phase_labels = ["Compositional", "Semantic Novelty", "Self-Authorship", "Recursive Becoming"]
 
         return {
             "collective_snt": round(snt, 4),
             "highest_phase": highest_phase,
-            "highest_phase_label": phase_labels[highest_phase],
+            "highest_phase_label": PHASE_LABELS[highest_phase],
             "phase_counts": {"0": phase_counts[0], "1": phase_counts[1],
                              "2": phase_counts[2], "3": phase_counts[3]},
             "meta_dominant_formations": meta_dominant,

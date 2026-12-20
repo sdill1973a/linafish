@@ -533,7 +533,7 @@ def _maintenance_loop(engine: "FishEngine", stop_evt: threading.Event,
                  "C" if stability >= 0.4 else "D")
 
         emerge = engine._check_emergence()
-        phase = emerge.get("highest_phase_label", "Compositional") if emerge else "Compositional"
+        phase = emerge.get("highest_phase", 0) if emerge else 0
 
         qline = (
             f"EW.iter{{epoch={epoch}}}"
