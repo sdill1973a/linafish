@@ -16,7 +16,11 @@ def _watch(monkeypatch, capsys, src, fish, *steps):
     import time
     steps, clock = list(steps), [2_000_000_000]
 
-    def wait(_):
+    real_sleep = time.sleep
+
+    def wait(seconds):
+        if seconds != 1:                    # not the loop under test: subprocess sleeps too while git runs
+            return real_sleep(seconds)
         if not steps:
             raise KeyboardInterrupt
         f, text = steps.pop(0)
@@ -72,7 +76,11 @@ def _listen(monkeypatch, capsys, src, fish, *steps):
     ear = mod.FishListener(e)
     steps, clock = list(steps), [2_000_000_000]
 
-    def wait(_):
+    real_sleep = mod.time.sleep
+
+    def wait(seconds):
+        if seconds != 1:                    # not the loop under test: subprocess sleeps too while git runs
+            return real_sleep(seconds)
         if not steps:
             ear.running = False
             return
