@@ -66,6 +66,26 @@ def test_quotes_take_at_most_half(fish):
     assert got[:2] == plain[:2] and len(got) == 4
 
 
+def test_making_room_does_not_drop_a_quote_already_in(fish):
+    """Three crystals hold the quote: one is last by gamma, two missed the cut. All three stay."""
+    q = "seven lanterns on the north pier before the fog"
+    fish.eat("He swore there were seven lanterns on the north pier before the fog came.", source="a")
+    fish.eat("They lit seven lanterns on the north pier before the fog that night in March.", source="b")
+    held = [c for c in fish.fish.crystals if "seven lanterns on the north pier" in c.text]
+    rest = [c for c in fish.fish.crystals if c not in held]
+    assert len(held) == 3
+    scores = [(0.9 - i / 100, c) for i, c in enumerate(rest[:7] + held[:1] + rest[7:12] + held[1:])]
+    got = fish._keep_quoted(q, scores, 8)
+    assert len(got) == 8 and all(any(c is h for _, c in got) for h in held)
+    assert [c for _, c in got[:5]] == rest[:5]          # the weakest unquoted ones made the room
+
+
+@pytest.mark.parametrize("form", [str.upper, str.title, str.lower])
+def test_case_does_not_hide_a_quote(fish, form):
+    fish.fish.crystals[-1].text = form(fish.fish.crystals[-1].text)
+    assert any(c is fish.fish.crystals[-1] for c in fish._quoted("seven lanterns on the north pier before the fog", 3))
+
+
 def test_a_whole_page_is_left_to_gamma(fish):
     page = " ".join([LONG] * 3)
     assert fish._quoted(page, 3) == [] and _texts(fish, page, 8) == _plain(fish, page, 8)

@@ -3603,27 +3603,40 @@ class FishEngine:
 
         Runs, not words: a long crystal holds most common words, but not in the query's order.
         Most runs held first, then the shorter crystal. Only for a query of ``QUOTE_WORDS`` length.
+
+        Cost follows the amount of text, so most crystals are ruled out without being lowercased
+        or cut up. A crystal may miss at most ``spare`` runs. Pick the rarest words that between
+        them sit in more than ``spare`` runs: a crystal holding none of those misses too many.
+        Those words are looked for as written, Capitalised and in CAPITALS.
         """
         import re
         words = re.findall(r"\w+", (text or "").lower())
         if limit < 1 or not self.QUOTE_WORDS[0] <= len(words) <= self.QUOTE_WORDS[1]:
             return []
         runs = list(dict.fromkeys(zip(words, words[1:], words[2:])))
-        need = max(2, -(-len(runs) * self.QUOTE_SHARE // 1))
-        # Long words are rare words: try those runs first, and a crystal is ruled out early.
-        tries = sorted((sorted(r, key=len, reverse=True) for r in runs), key=lambda r: -len(r[0]))
+        need = int(max(2, -(-len(runs) * self.QUOTE_SHARE // 1)))
         spare = len(runs) - need
+        counts = self.fish.live_vectorizer.token_counts
+        seldom = sorted(set(words), key=lambda w: (counts.get(w, 0), -len(w), w))
+        probes, covered = [], set()
+        for w in seldom:
+            mine = {i for i, r in enumerate(runs) if w in r} - covered
+            if mine:
+                probes += dict.fromkeys((w, w.capitalize(), w.upper()))
+                covered |= mine
+            if len(covered) > spare:
+                break
         found = []
         for c in self.fish.crystals:
-            low = (c.text or "").lower()
-            # Cheap test first: only a text holding every word of enough runs is cut up.
-            lost = 0
-            for a, b, d in tries:
-                if not (a in low and b in low and d in low):
-                    lost += 1
-                    if lost > spare:
-                        break
-            if lost > spare:
+            raw = c.text or ""
+            for p in probes:
+                if p in raw:
+                    break
+            else:
+                continue
+            low = raw.lower()
+            has = {w: w in low for w in seldom}
+            if sum(has[a] and has[b] and has[d] for a, b, d in runs) < need:
                 continue
             flat = " " + " ".join(re.findall(r"\w+", low)) + " "
             held = sum(f" {a} {b} {d} " in flat for a, b, d in runs)
@@ -3636,17 +3649,26 @@ class FishEngine:
         """The ``top`` best by gamma, except that a quoted crystal is never left out (#87).
 
         Gamma compares whole crystals, so a short quote from a long one lost to crystals that share
-        nothing with it. A quoted crystal that missed the cut takes the weakest place, up to half of
-        them. Everything else keeps its order, and a query that quotes nothing is answered as before.
+        nothing with it. A quoted crystal that missed the cut takes the place of the weakest one
+        that is not quoted. Quoted crystals are kept up to half the places, counting those already
+        in. Everything else keeps its order, and a query that quotes nothing is answered as before.
         """
         best = scores[:top]
-        have = {id(c) for _, c in best}
-        missed = [c for c in self._quoted(text, max(1, top // 2) if top > 0 else 0) if id(c) not in have]
+        quoted = self._quoted(text, max(1, top // 2) if top > 0 else 0)
+        inside = {id(c) for _, c in best}
+        missed = [c for c in quoted if id(c) not in inside]
         if not missed:
             return best
+        keep = {id(c) for c in quoted}
+        over = len(best) + len(missed) - top
+        for i in range(len(best) - 1, -1, -1):
+            if over <= 0:
+                break
+            if id(best[i][1]) not in keep:
+                del best[i]
+                over -= 1
         gammas = {id(c): g for g, c in scores}
-        kept = best[:max(0, top - len(missed))]
-        return kept + [(gammas.get(id(c), 0.0), c) for c in missed]
+        return best + [(gammas.get(id(c), 0.0), c) for c in missed]
 
     def _taste_dict_raw(self, text: str, top: int = 5,
                         no_heat: bool | None = None) -> dict:
