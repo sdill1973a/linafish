@@ -12,6 +12,14 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ## [Unreleased]
 
+### Fixed
+
+- The gate that decides which thought chains become a fish's own glyphs could not refuse any. It was handed an ache total
+  that is conserved, so it is the same number for every text. It now reads the crystal's ache, which varies. Only code
+  that calls `crystallize_batch` reaches this gate; no `linafish` command does yet, so eating and tasting are unchanged.
+- Ache across the eight pathways now totals K for every text. It totalled 7K when anything fired and K when nothing did
+  (#65).
+
 ## [2.5.3] - 2026-12-11
 
 ### Fixed

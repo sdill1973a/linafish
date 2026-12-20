@@ -19,7 +19,7 @@ import time
 from array import array
 from datetime import datetime, timezone
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field, asdict, fields
+from dataclasses import dataclass, field, asdict, fields, replace
 from typing import Any, List, Tuple, Optional, Dict
 
 from . import pairfile
@@ -3116,10 +3116,14 @@ class UniversalFish:
 
         # v0.4: Feed crystals to glyph evolution engine
         if self._has_metabolism and results:
+            # The birth gate judges a chain by its heat. A metabolic crystal's own
+            # ache is conserved, so it is the same number for every text and the gate
+            # could refuse nothing. The crystal's ache is the one that varies, and the
+            # one the gate's percentiles were measured on (#32, #65).
             metabolic_crystals = [
-                getattr(c, '_metabolic', None) for c in results
+                replace(c._metabolic, ache=c.ache) for c in results
+                if getattr(c, '_metabolic', None) is not None
             ]
-            metabolic_crystals = [m for m in metabolic_crystals if m is not None]
             if metabolic_crystals:
                 self.glyph_evolution.observe(metabolic_crystals)
 
