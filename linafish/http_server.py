@@ -744,6 +744,7 @@ def serve_http(feed_path: Optional[Path] = None, state_dir: Optional[Path] = Non
         print(f"  {result['crystals_added']} crystals, {result['formations']} formations", file=sys.stderr)
 
     FishHandler.engine = engine
+    engine.warm_index()                  # quotes found at any size of fish (#141); on its own thread
     FishHandler._stop_maintenance = _stop_maintenance
 
     if re_eat_interval_hours > 0:

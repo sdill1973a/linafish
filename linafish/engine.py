@@ -3573,7 +3573,47 @@ class FishEngine:
         with self._sparse_lock:
             return self._sparse_index_locked()
 
-    def _sparse_index_locked(self) -> SparseIndex:
+    INDEX_READ_MB = 3            # most text one ask reads after the index has narrowed it down
+    INDEX_LAG = 1000             # crystals an ask will add to the index itself; further behind, a thread does it
+    _index_warmer: Optional[threading.Thread] = None
+    _keeps_index = False         # a server sets this through warm_index(); a command-line taste never does
+
+    def warm_index(self) -> None:
+        """Build the word index on a thread of its own, so no ask waits for it (#141).
+
+        For long-lived servers. Works a few ms, then rests three times as long: built flat out it held
+        an ask up for the whole build (5.6 s on 29K crystals and 90 MB of text). Takes about 52 MB there.
+        Also brings the index back when crystals were dropped, or many came in at once.
+        Does nothing when ``quote_max_mb`` is 0, the setting that turns the quote rule off."""
+        if self.quote_max_mb <= 0:
+            return
+        self._keeps_index = True
+        if self._index_warmer is not None and self._index_warmer.is_alive():
+            return
+        self._index_warmer = threading.Thread(target=self._warm_index_slowly, name="linafish-index", daemon=True)
+        self._index_warmer.start()
+
+    def _warm_index_slowly(self) -> None:
+        while True:
+            start = time.monotonic()
+            with self._sparse_lock:              # let go between steps, so a sparse ask can finish the build itself
+                idx = self._sparse_index_locked(until=start + 0.005)
+                done = idx.n_docs >= len(self.fish.crystals)
+            if done:
+                return
+            time.sleep(3 * (time.monotonic() - start))
+
+    def _ready_index(self) -> Optional[SparseIndex]:
+        """The word index if it is built and level with the fish, else None. Never builds it here."""
+        idx = self._sparse
+        behind = len(self.fish.crystals) - (idx.n_docs if idx is not None else 0)
+        if idx is not None and idx.n_docs and 0 <= behind <= self.INDEX_LAG:
+            return self._sparse_index()
+        if self._keeps_index and self.fish.crystals:
+            self.warm_index()
+        return None
+
+    def _sparse_index_locked(self, until: Optional[float] = None) -> SparseIndex:
         crystals = self.fish.crystals
         idx = self._sparse
         if idx is None:
@@ -3582,6 +3622,8 @@ class FishEngine:
             idx = self._sparse = SparseIndex(tokenize=self.fish.vectorizer.tokenize)
         for c in crystals[idx.n_docs:]:
             idx.add(c.text or "")
+            if until is not None and time.monotonic() > until:
+                break
         return idx
 
     def _grounding_verdict(self, text: str, top_gamma: float) -> dict:
@@ -3687,6 +3729,36 @@ class FishEngine:
     QUOTE_SHARE = 0.5    # of the query's three-word runs, in order, that a crystal must hold
     QUOTE_WORDS = (5, 40)  # shorter quotes nothing; longer is a page, and gamma matches pages well
 
+    def _may_hold(self, runs: list, need: int) -> Optional[list]:
+        """Positions of the crystals that hold every word of at least ``need`` runs, by the word index.
+        None when there is no index to ask, or too few of the words are in letters to rule anything out."""
+        idx = self._ready_index()
+        if idx is None:
+            return None
+        lists = {w: idx._postings(w)[0] for w in {w for r in runs for w in r} if idx.tokenize(w) == [w]}
+        covered, near = set(), set()
+        for w in sorted(lists, key=lambda w: (len(lists[w]), w)):
+            mine = {i for i, r in enumerate(runs) if w in r} - covered
+            if mine:
+                covered |= mine
+                near.update(lists[w])
+            if len(covered) > len(runs) - need:
+                break
+        else:
+            return None
+        holds = {w: near.intersection(ids) for w, ids in lists.items()}
+        known = [[holds[w] for w in r if w in holds] for r in runs]
+        total = len(self.fish.crystals)
+        could = [(-n, len(self.fish.crystals[i].text or ""), i) for i in near if i < total
+                 for n in (sum(all(i in h for h in r) for r in known),) if n >= need]
+        out, size = [], 0
+        for _, n, i in sorted(could):            # likeliest first, then shortest
+            size += n
+            if size > self.INDEX_READ_MB * 1e6:
+                break
+            out.append(i)
+        return out
+
     def _quoted(self, text: str, limit: int) -> list:
         """Crystals the query quotes: they hold at least ``QUOTE_SHARE`` of its three-word runs.
 
@@ -3696,18 +3768,36 @@ class FishEngine:
         Cost follows the amount of text, so most crystals are ruled out without being lowercased
         or cut up. A crystal may miss at most ``spare`` runs. Pick the rarest words that between
         them sit in more than ``spare`` runs: a crystal holding none of those misses too many.
-        Those words are looked for in lower case, Capitalised and in CAPITALS. What is left is
+
+        With the word index built (a server, see ``warm_index``) its lists say which crystals hold
+        enough of the words, and only those are read, at any size of fish. The index keeps letters
+        only, so numbers and names like last_boot rule nothing out there, and it skips runs of 200+
+        characters without a space, so a quote inside one is missed.
+
+        Without the index, those words are looked for in lower case, Capitalised and in CAPITALS. What is left is
         reading every text once, so a fish over ``quote_max_mb`` is answered by gamma alone.
         """
         import re
         words = re.findall(r"\w+", (text or "").lower())
         if limit < 1 or not self.QUOTE_WORDS[0] <= len(words) <= self.QUOTE_WORDS[1]:
             return []
-        if sum(len(c.text or "") for c in self.fish.crystals) > self.quote_max_mb * 1e6:
+        if self.quote_max_mb <= 0:
             return []
         runs = list(dict.fromkeys(zip(words, words[1:], words[2:])))
         need = int(max(2, -(-len(runs) * self.QUOTE_SHARE // 1)))
         spare = len(runs) - need
+        crystals = self.fish.crystals
+        near = self._may_hold(runs, need)
+        if near is not None:
+            found = []
+            for i in near:
+                flat = " " + " ".join(re.findall(r"\w+", (crystals[i].text or "").lower())) + " "
+                held = sum(f" {a} {b} {d} " in flat for a, b, d in runs)
+                if held >= need:
+                    found.append((-held, len(flat), i))
+            return [crystals[i] for _, _, i in sorted(found)[:limit]]
+        if sum(len(c.text or "") for c in crystals) > self.quote_max_mb * 1e6:
+            return []
         counts = self.fish.live_vectorizer.token_counts
         # No count means unknown, not rare: numbers and names like last_boot are never counted,
         # and "20" is in nearly every text. Those go last.
