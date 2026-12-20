@@ -2093,7 +2093,7 @@ def crystallize(text: str, vectorizer: MIVectorizer,
         mi_total = sum(abs(vectorizer.mi(t, v))
                       for v in (vocab or list(vectorizer.token_doc_counts.keys())[:50]))
         token_score[t] = idf * mi_total
-    keywords = [k for k, _ in sorted(token_score.items(), key=lambda x: -x[1])[:5]]
+    keywords = [k for k, _ in sorted(token_score.items(), key=lambda x: (-x[1], x[0]))[:5]]
 
     # Cognitive parse — the grammar layer
     cognitive_vector = []

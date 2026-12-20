@@ -19,6 +19,8 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
   that calls `crystallize_batch` reaches this gate; no `linafish` command does yet, so eating and tasting are unchanged.
 - Ache across the eight pathways now totals K for every text. It totalled 7K when anything fired and K when nothing did
   (#65).
+- The same text could get a different thought chain, or a different fifth keyword, each time Python started, because tied
+  scores were settled by the order of a set. Ties now always settle the same way.
 
 ## [2.5.3] - 2026-12-11
 

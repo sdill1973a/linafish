@@ -142,12 +142,15 @@ DIMENSION_EXEMPLARS = {
     },
 }
 
-# Flatten for quick lookup: word -> set of dimensions it exemplifies
-_EXEMPLAR_INDEX: Dict[str, Set[str]] = defaultdict(set)
+# Flatten for quick lookup: word -> the dimensions it exemplifies, in the order above
+# Lists, not sets: Python shuffles a set of strings on every start, and a word scored the
+# same in two dimensions went to whichever came first. Same text, different chain.
+_EXEMPLAR_INDEX: Dict[str, List[str]] = defaultdict(list)
 for _dim, _groups in DIMENSION_EXEMPLARS.items():
     for _group_words in _groups.values():
         for _word in _group_words:
-            _EXEMPLAR_INDEX[_word].add(_dim)
+            if _dim not in _EXEMPLAR_INDEX[_word]:
+                _EXEMPLAR_INDEX[_word].append(_dim)
 
 
 def _stem_simple(word: str) -> str:
