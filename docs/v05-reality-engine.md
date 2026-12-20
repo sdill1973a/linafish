@@ -40,7 +40,7 @@ One MQTT topic. Every fish subscribes. Every message flows to every fish. The co
 The same signal hits 14 fish. The arena fish couples combat patterns. The kev fish couples Kev's voice. The infrastructure fish couples system events. Same broadcast, different compressions. Stereo vision across the school.
 
 ### Consent by compression
-Raw text flows in the stream (federated tier). What the fish compresses from it — formations, dimensions, chains — is safe to share further (public tier). The crystal quotes (raw excerpts) are the privacy boundary. Everything else is shapes, not content.
+Raw text flows in the stream (federated tier). What the fish compresses from it — formations, dimensions, chains — is safer to share further (public tier), once you have read it: formation names and keyword lists can carry names. The crystal quotes (raw excerpts) are the privacy boundary. Everything else is shapes, not content.
 
 ## Technical Design
 

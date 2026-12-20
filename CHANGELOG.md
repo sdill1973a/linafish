@@ -34,6 +34,10 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ### Fixed
 
+- The privacy page said a `.qlp` file was safe to share and held none of your words. That was wrong: it quotes one passage
+  of yours word for word, and it can name people. If you shared one, open it and read the `§READING` section. The page also
+  said your text is thrown away after eating. It is kept, in the state files and in the folder's git history. The files
+  themselves haven't changed, only the page. Every release up to 2.5.3 that has this page said it.
 - `taste` could miss a memory the question quotes word for word, though `recall` found it. It now keeps it. (#87)
 - A fish's fixed vocabulary basis could lose word pairs to the pair limit, so its scores shifted after a save. It now keeps
   every pair it scores with. (#124)
