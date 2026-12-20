@@ -2295,6 +2295,7 @@ class UniversalFish:
         self.fish_state_path = os.path.join(state_dir, "fish_v3_state.json")
         self.pending_path = os.path.join(state_dir, "fish_v3_pending.jsonl")
         self.crystal_log_path = os.path.join(state_dir, "mind_crystals_v3.jsonl")
+        self._unread_lines = []         # (crystals before it, raw bytes) of each log line that did not load (#148)
         self.re_eat_threshold = 0.1  # re-eat when pending > 10% of corpus
 
         # Cognitive parser — the grammar thinks
@@ -2435,13 +2436,15 @@ class UniversalFish:
             loaded = 0
             skipped = 0
             disk_crystals = []
+            self._unread_lines = []
             light = _light_vectors_on()
             vmeta = self._vec_sidecar_valid() if light else None
             covered = vmeta["count"] if vmeta else 0
-            with open(self.crystal_log_path, encoding='utf-8', errors='replace') as f:
-                for line in f:
-                    if not line.strip():
+            with open(self.crystal_log_path, 'rb') as f:
+                for raw in f:
+                    if not raw.strip():
                         continue            # a blank line is not a crystal and not a loss
+                    line = raw.decode('utf-8', 'replace')
                     try:
                         d = json.loads(line)
                         c = Crystal(
@@ -2494,6 +2497,7 @@ class UniversalFish:
                         loaded += 1
                     except Exception:
                         skipped += 1
+                        self._unread_lines.append((loaded, raw))    # a rewrite puts it back (#148)
             if skipped:
                 # Say how many lines did not load. A torn tail after a hard kill is the
                 # expected shape and is one line; more than that means the log was damaged
@@ -3096,6 +3100,25 @@ class UniversalFish:
             if getattr(c, "_log_off", None) is not None:
                 c._log_off = moved.get(c._log_off)
 
+    @staticmethod
+    def _backup_holds_more(bak: str, log: str) -> bool:
+        """True if ``bak`` has a crystal id that ``log`` lacks, or a line that is damaged or not UTF-8 and is not in
+        ``log`` as it stands. Then ``bak`` may be the only copy (#148)."""
+        def read(path):
+            ids, odd = set(), set()
+            with open(path, 'rb') as f:
+                for raw in f:
+                    if not raw.strip():
+                        continue
+                    try:
+                        ids.add(json.loads(raw.decode('utf-8')).get("id"))
+                    except (ValueError, AttributeError):      # UnicodeDecodeError is a ValueError
+                        odd.add(raw.rstrip(b'\r\n'))
+            return ids, odd
+        import json
+        (bak_ids, bak_odd), (log_ids, log_odd) = read(bak), read(log)
+        return not (bak_ids <= log_ids and bak_odd <= log_odd)
+
     def _rewrite_crystal_log(self) -> int:
         """Rewrite the append-only crystal log from memory — ATOMICALLY.
 
@@ -3105,7 +3128,9 @@ class UniversalFish:
         effect — Olorina's byte-identical receipt). This is the missing
         rewrite path, with the 2026-08-15 fleet-purge lessons built in:
 
-        - BACKUP FIRST (``.bak-pre-rewrite``, overwritten per run).
+        - BACKUP FIRST (``.bak-pre-rewrite``, replaced per run). One that holds something the
+          log no longer has is renamed with the date, not replaced (#148).
+        - A line the loader could not read goes back where it was, byte for byte (#148).
         - TEMP FILE + ``os.replace`` — never truncate-then-write; a
           mid-write encode failure zeroed seven stores that day.
         - Per-line ensure_ascii fallback for lone-surrogate crystals
@@ -3128,26 +3153,40 @@ class UniversalFish:
         # unprotected.
         backed_up = os.path.exists(log)
         if backed_up:
+            if os.path.exists(bak) and self._backup_holds_more(bak, log):
+                kept = bak + time.strftime("-%Y%m%d-%H%M%S")
+                while os.path.exists(kept):
+                    kept += "x"
+                os.replace(bak, kept)
+                import logging
+                logging.getLogger(__name__).warning(
+                    "the last backup holds lines that %s no longer has, so it is kept as %s", log, kept)
             shutil.copyfile(log, bak)
+        unread = list(self._unread_lines)
+        n_unread = len(unread)
         tmp = log + ".rewrite-tmp"
         n = 0
         offs = []
         pos = 0
-        with open(tmp, 'w', encoding='utf-8') as f:
+        with open(tmp, 'wb') as f:
             for c in self.crystals:
+                while unread and unread[0][0] <= n:
+                    pos += f.write(unread.pop(0)[1].rstrip(b'\n') + b'\n')
                 s = json.dumps(c.to_dict(), default=str, ensure_ascii=False)
                 try:
-                    s.encode('utf-8')
+                    b = s.encode('utf-8')
                 except UnicodeEncodeError:
-                    s = json.dumps(c.to_dict(), default=str, ensure_ascii=True)
-                f.write(s + '\n')
+                    b = json.dumps(c.to_dict(), default=str, ensure_ascii=True).encode('utf-8')
                 offs.append(pos)
-                pos += len((s + '\n').encode('utf-8'))
+                pos += f.write(b + b'\n')
                 n += 1
+            for _, raw in unread:
+                pos += f.write(raw.rstrip(b'\n') + b'\n')
             f.flush()
             os.fsync(f.fileno())  # survive power loss, not just process death
         os.replace(tmp, log)
-        written = sum(1 for _ in open(log, encoding='utf-8', errors='replace'))
+        with open(log, 'rb') as f:
+            written = sum(1 for _ in f) - n_unread
         if written != n or n != len(self.crystals):
             if backed_up:
                 # Review rider 2: the RECOVERY arm rides the same atomic

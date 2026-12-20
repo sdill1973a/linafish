@@ -26,6 +26,11 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ### Fixed
 
+- A crystal log line that can't be read, such as one torn by a crash, is no longer dropped when the log is rewritten. It
+  stays where it was, byte for byte, and `revectorize` says how many there are. Before, the first rewrite dropped it and
+  the second overwrote the only backup. An `eat` that adopts a new basis rewrites the log too, so this could happen without
+  anyone running `revectorize`. (#148)
+- `.bak-pre-rewrite` is kept under a dated name, not replaced, if it holds anything the log no longer has. (#148)
 - `LINAFISH_MAX_CRYSTALS` was ignored by `linafish eat` and by batches, which could grow a fish past its limit. They now
   stop there and say how many passages were refused. `eat` exits with an error when the limit kept everything out.
 - `go` on 200 or more passages ignored the limit too, and on fewer it called refused passages "already held". It now keeps to

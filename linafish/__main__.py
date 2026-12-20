@@ -1022,6 +1022,8 @@ def cmd_revectorize(args):
     print(f"  Vocab (top 15): {result['vocab_sample']}")
     print(f"  Epoch: {result['epoch']}")
     print(f"  vectors_stale: {_stale_before} -> {bool(engine.fish.vectors_stale)}")
+    if engine.fish._unread_lines:
+        print(f"  {len(engine.fish._unread_lines)} line(s) could not be read. They are still in the crystal log, as they were.")
     if result.get("failed"):
         print(f"  WARNING: {result['failed']} of {n} crystals kept their OLD vector "
               f"(first error: {result.get('first_error')})", file=sys.stderr)
