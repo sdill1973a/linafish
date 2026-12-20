@@ -51,10 +51,42 @@ def test_health_does_not_claim_emergence_as_a_finding():
         "the caveat that stops this being read as a discovery is gone"
 
 
-def test_deprecated_alias_still_carries_the_same_values():
-    """Old readers must not KeyError during the deprecation window, and must
-    not silently get different data than the new key."""
+def test_the_old_emergent_keys_are_gone(tmp_path):
+    """They were kept "for one release" in August and shipped in every one since."""
     import linafish.engine as eng
-    src = inspect.getsource(eng)
-    assert '"emergent_formations": meta_dominant' in src
-    assert '"emergent_count": len(meta_dominant)' in src
+    e = eng.FishEngine(state_dir=tmp_path, name="old")
+    for i in range(14):
+        e.eat(f"Learn the route, reflect on it and adapt the plan for day {i}; the plan for planning is number {i}.", source="t")
+    out = e._check_emergence()
+    assert out, "no formations grew, so this test is checking nothing"
+    assert "meta_dominant_count" in out
+    assert not [k for k in out if k.startswith("emergent_")]
+
+
+def test_the_story_names_are_printed_nowhere():
+    """The list was renamed in August and the label beside it was not, so /health carried the claim and its retraction
+    in the same object for months. Only emergence.py's own docs may use the paper's names."""
+    from pathlib import Path
+    root = Path(emergence.__file__).parent
+    told = {p.name for p in root.rglob("*.py") if p.name != "emergence.py"
+            and any(s in p.read_text(encoding="utf-8") for s in ("Self-Authorship", "Recursive Becoming"))}
+    assert told == set()
+    assert not any("uthorship" in s or "ecoming" in s for s in emergence.PHASE_LABELS)
+
+
+def test_a_grocery_list_is_not_told_it_wrote_itself(tmp_path, capsys):
+    """Run it, don't read it: phase 2 from a real fish, through /health's source and through the `emerge` command."""
+    import sys
+    from types import SimpleNamespace
+    import linafish.__main__ as cli
+    import linafish.engine as eng
+    e = eng.FishEngine(state_dir=tmp_path, name="groc")
+    for i in range(14):
+        e.eat(f"Buy milk and {i} eggs, then learn why the list keeps changing, reflect on it and adapt the plan for day {i}. "
+              f"Think about how we think about shopping: the meta list is a list of lists, number {i}.", source="t")
+    out = e._check_emergence()
+    assert out, "no formations grew, so this test is checking nothing"
+    assert out["highest_phase_label"] == emergence.PHASE_LABELS[out["highest_phase"]]
+    cli.cmd_emerge(SimpleNamespace(name="groc", state_dir=str(tmp_path), d=4.0, centroid=False))
+    said = capsys.readouterr().out
+    assert "phase:" in said and "uthorship" not in said and "emergent:" not in said

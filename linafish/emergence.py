@@ -99,6 +99,18 @@ for _ops in BOOTSTRAP_OPS.values():
     _ALL_BOOTSTRAP.update(_ops)
 
 
+# What each phase number was measured from, in plain words. The one copy: /health,
+# the logs and the `emerge` command all read it. They used to say "Self-Authorship"
+# and "Recursive Becoming", which a book about whaling reached as easily as the
+# Meditations (#41). The paper's names stay in this file's docstring.
+PHASE_LABELS = (
+    "built-in operations only",
+    "some new operations",
+    "new operations, over 10% self-reflection",
+    "new operations, over 10% self-reflection, and still changing",
+)
+
+
 @dataclass
 class EmergenceMetrics:
     """Metrics for a formation's emergence status.
