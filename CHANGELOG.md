@@ -18,6 +18,14 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
   start, on a slow background thread, so the first questions don't wait for it. Expect about 50 MB more memory on a fish
   with 90 MB of text. `LINAFISH_QUOTE_MAX_MB=0` turns the rule and the index off. Commands that run once never build it.
 
+### Fixed
+
+- A crystal log line that can't be read, such as one torn by a crash, is no longer dropped when the log is rewritten. It
+  stays where it was, byte for byte, and `revectorize` says how many there are. Before, the first rewrite dropped it and
+  the second overwrote the only backup. An `eat` that adopts a new basis rewrites the log too, so this could happen without
+  anyone running `revectorize`. (#148)
+- `.bak-pre-rewrite` is kept under a dated name, not replaced, if it holds anything the log no longer has. (#148)
+
 ## [2.5.3] - 2026-12-11
 
 ### Fixed
