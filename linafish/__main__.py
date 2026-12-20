@@ -624,6 +624,22 @@ def cmd_go(args):
     )
 
 
+def _eat_changed(engine, files) -> dict:
+    """Eat files that changed, passage by passage (#54). The engine refuses what it already holds, so a
+    journal that gained one entry adds that entry, not the whole journal again."""
+    got = {"added": 0, "held": 0, "refused": 0, "failed": []}
+    for f in files:
+        try:
+            result = engine.eat_path(f)
+        except Exception as e:                  # one bad file must not stop the watch, nor pass in silence
+            got["failed"].append(f"{f.name}: {e}")
+            continue
+        got["added"] += result.get("crystals_added", 0)
+        got["held"] += result.get("skipped_duplicates", 0)
+        got["refused"] += result.get("refused_at_ceiling", 0)
+    return got
+
+
 def cmd_watch(args):
     """Watch a directory. Eat new files as they arrive. The fish grows continuously."""
     from .engine import FishEngine
@@ -636,7 +652,7 @@ def cmd_watch(args):
 
     state_dir = Path(args.state_dir) if args.state_dir else None
     name = args.name or source.name
-    engine = FishEngine(state_dir=state_dir, name=name)
+    engine = FishEngine(state_dir=state_dir, name=name, dedupe=True)    # like eat, listen and go (#54)
 
     # Track file modification times
     seen = {}
@@ -647,6 +663,7 @@ def cmd_watch(args):
     print(f"  Fish: {engine.fish_file}")
 
     # Initial eat if fish is empty
+    last_grew = engine.crystals[-1].ts if engine.crystals else ""
     if not engine.crystals:
         print(f"  First feed...")
         result = engine.eat_path(source)
@@ -659,6 +676,14 @@ def cmd_watch(args):
                 seen[str(f)] = f.stat().st_mtime
             except OSError:
                 pass
+    try:
+        since = datetime.fromisoformat(last_grew.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        since = None
+    missed = sum(m > since for m in seen.values()) if since else 0
+    if missed:                  # said, not eaten: this folder may never have been meant for this fish
+        print(f"  {missed} files changed since this fish last grew. To take them in: "
+              f"linafish eat {source} -n {name}" + (f" --state-dir {state_dir}" if state_dir else ""))
 
     try:
         while True:
@@ -678,14 +703,11 @@ def cmd_watch(args):
 
             if changed:
                 print(f"  {len(changed)} changed files. Eating...")
-                for f in changed:
-                    try:
-                        from .ingest import read_user_text
-                        text = read_user_text(f)
-                        if text and len(text.strip()) > 10:
-                            engine.eat(text, source=str(f.name))
-                    except Exception:
-                        pass
+                got = _eat_changed(engine, changed)
+                print(f"  +{got['added']} new, {got['held']} already held"
+                      + (f", {got['refused']} REFUSED at the size limit" if got["refused"] else ""))
+                for line in got["failed"]:
+                    print(f"  could NOT eat {line}")
                 print(f"  Fish: {len(engine.crystals)} crystals, {len(engine.formations)} formations")
     except KeyboardInterrupt:
         print("\nStopped watching. Fish is saved.")
