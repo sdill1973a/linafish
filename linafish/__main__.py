@@ -109,6 +109,13 @@ def cmd_eat(args):
         sys.exit(1)
 
     skipped = result.get("skipped_duplicates", 0)
+    refused = result.get("refused_at_ceiling", 0)
+    full = (f"  {refused} passages REFUSED: the fish is at its ceiling of {result.get('ceiling')} crystals "
+            f"(LINAFISH_MAX_CRYSTALS)") if refused else ""
+    if refused and not result.get("crystals_added", 0):
+        # Nothing was written and nothing will be until the limit moves: not a success, like a sealed fish.
+        print(full, file=sys.stderr)
+        sys.exit(1)
     if result.get("crystals_added", 0) == 0 and skipped:
         # Success, not a no-op failure (go's four-quantities precedent): the fish
         # already holds all of it. Say so; don't reprint the portrait.
@@ -116,7 +123,10 @@ def cmd_eat(args):
         print(f"  Fish '{engine.name}' holds {result.get('total_crystals', 0)} crystals; nothing new in {source}.")
         return
     print(f"  {result.get('crystals_added', 0)} crystals added "
-          f"({result.get('total_crystals', 0)} total) from {source}")
+          f"({result.get('total_crystals', 0)} total) from {source}"
+          + (f", last {result['last_id']}" if result.get("last_id") else ""))
+    if full:
+        print(full)
     if skipped:
         print(f"  {skipped} passages already held (skipped)")
     print(f"  {result.get('formations', 0)} formations")
@@ -1916,6 +1926,7 @@ def cmd_listen(args):
         — clean end, Ctrl-C, or error — because a rollback point that only
         exists when nothing went wrong is not a rollback point."""
         try:
+            print(f"  {listener.landed_summary()}")
             print(f"  {listener.refusal_summary()}")
         except Exception:
             pass
@@ -2544,6 +2555,46 @@ def cmd_introduce(args):
     )
 
 
+class _Growth:
+    """How much a fish grew lately, from the times its crystals carry (#86).
+
+    File size says a fish is there, not that it is being fed. Counted from the crystals themselves,
+    so doctor stays read-only and two people asking don't reset each other's count."""
+
+    SPANS = ((3600, "hour"), (86400, "24 hours"), (7 * 86400, "7 days"))
+
+    def __init__(self, now=None):
+        from datetime import timezone
+        self.now = now or datetime.now(timezone.utc)
+        self.counts = [0] * len(self.SPANS)
+        self.newest, self.source = None, ""
+
+    def add(self, ts, source=None):
+        from datetime import timezone
+        try:
+            t = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        except ValueError:
+            return                      # no time on it: not counted, never guessed
+        t = t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t
+        age = (self.now - t).total_seconds()
+        for i, (span, _) in enumerate(self.SPANS):
+            self.counts[i] += age <= span
+        if self.newest is None or t > self.newest:
+            self.newest, self.source = t, source or ""
+
+    def line(self) -> str:
+        if self.newest is None:
+            return "grew: unknown (no crystal here carries a time)"
+        age = max(0, (self.now - self.newest).total_seconds())
+        for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute"), (1, "second")):
+            if age >= size or size == 1:
+                n = int(age // size)
+                break
+        grew = ", ".join(f"{c:,} in the last {name}" for c, (_, name) in zip(self.counts, self.SPANS))
+        return (f"grew: {grew}; newest {n} {unit}{'s' if n != 1 else ''} ago"
+                + (f", from {str(self.source)[:60]}" if self.source else ""))
+
+
 def cmd_doctor(args):
     """Health check for your linafish install and (optionally) a specific fish.
 
@@ -2692,6 +2743,7 @@ def cmd_doctor(args):
             try:
                 count = 0
                 lens = []
+                grown = _Growth()
                 with crystals_file.open("r", encoding="utf-8", errors="replace") as fh:
                     for line in fh:
                         line = line.strip()
@@ -2701,12 +2753,14 @@ def cmd_doctor(args):
                             d = json.loads(line)
                             count += 1
                             lens.append(len(d.get("text", "")))
+                            grown.add(d.get("ts"), d.get("source"))
                         except Exception:
                             continue
                 if lens:
                     avg = sum(lens) / len(lens)
                     maxlen = max(lens)
                     print(f"  crystals: {count:,}  avg text: {avg:.0f} chars  max: {maxlen:,}")
+                    print(f"  {grown.line()}")
                     if maxlen <= 300 and count > 10:
                         print(f"  WARNING: max crystal text is {maxlen} chars — you may be on a pre-fix")
                         print(f"           linafish that truncates at 300 chars. `linafish update`.")

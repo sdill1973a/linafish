@@ -46,6 +46,8 @@ class FishListener:
         self._prev_formations = set()
         self._exchange_count = 0
         self._skipped_count = 0
+        self._landed = 0            # crystals written this session
+        self._last_id = None        # the newest of them
 
         # Track formation names for change detection
         if self.engine.formations:
@@ -132,6 +134,7 @@ class FishListener:
             print(f"  [{source}] refused — heartbeat/status ping")
             return
         if len(text) < self.min_length:
+            self._refused["too_short"] = self._refused.get("too_short", 0) + 1
             return
         if self._is_duplicate(text, speaker):
             # Audible here too. This is the listener's OWN in-process hash set,
@@ -153,6 +156,7 @@ class FishListener:
                 if mr.get("crystals_added", 0) > 0
             ]
             if central_added > 0:
+                self._note_landed(central_added, self.school.central)
                 grab_str = f" [{', '.join(member_grabs)}]" if member_grabs else ""
                 print(f"  [{source}] +{central_added}c{grab_str}")
                 self._check_formation_changes()
@@ -169,6 +173,7 @@ class FishListener:
             total = result.get("total_crystals", 0)
             fcount = result.get("formations", 0)
             if added > 0:
+                self._note_landed(added, self.engine)
                 print(f"  [{source}] +{added}c (total: {total}c {fcount}f)")
                 self._check_formation_changes()
             else:
@@ -183,6 +188,19 @@ class FishListener:
 
 
     # -------------------------------------------------------------------
+    def _note_landed(self, added: int, fish_engine):
+        self._landed += added
+        crystals = getattr(getattr(fish_engine, "fish", None), "crystals", None)
+        if crystals:
+            self._last_id = crystals[-1].id
+
+    def landed_summary(self) -> str:
+        """What this session wrote, printed at the end of a stream (#86)."""
+        if not self._landed:
+            return "landed this session: nothing"
+        return (f"landed this session: {self._landed} crystal{'s' if self._landed != 1 else ''}"
+                + (f", last {self._last_id}" if self._last_id else ""))
+
     def refusal_summary(self) -> str:
         """What this session refused, by reason — printed at seal so the gate is visible."""
         r = dict(self._refused); r["duplicate"] = self._skipped_count
@@ -195,8 +213,9 @@ class FishListener:
         dedupe was on. Three different causes wore one sentence, and the
         dangerous one (a sealed fish) wore the reassuring one.
         """
-        if reason in ("habituated", "heartbeat"):
-            self._refused[reason] = self._refused.get(reason, 0) + 1
+        if reason != "duplicate":       # counted in _skipped_count below
+            key = reason or "not reported"
+            self._refused[key] = self._refused.get(key, 0) + 1
         wording = {
             "habituated": "habituated — predicted from this source's stream; counted, not written",
             "heartbeat": "refused — heartbeat/status ping",

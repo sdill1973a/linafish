@@ -12,6 +12,17 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ## [Unreleased]
 
+### Added
+
+- `linafish doctor --name X` says how much the fish grew in the last hour, 24 hours and 7 days, how old the newest memory
+  is and where it came from. Before, it gave only file sizes. `listen` ends with how many crystals it wrote and the last
+  id, and counts every kind of refusal. `eat` prints the last id.
+
+### Fixed
+
+- `LINAFISH_MAX_CRYSTALS` was ignored by `linafish eat` and by batches, which could grow a fish past its limit. They now
+  stop there and say how many passages were refused. `eat` exits with an error when the limit kept everything out.
+
 ## [2.5.3] - 2026-12-11
 
 ### Fixed
