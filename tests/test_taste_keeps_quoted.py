@@ -86,6 +86,38 @@ def test_case_does_not_hide_a_quote(fish, form):
     assert any(c is fish.fish.crystals[-1] for c in fish._quoted("seven lanterns on the north pier before the fog", 3))
 
 
+def test_off_above_the_size_limit_and_on_below_it(fish):
+    q = "seven lanterns on the north pier before the fog"
+    size = sum(len(c.text) for c in fish.fish.crystals) / 1e6
+    fish.quote_max_mb = size
+    assert fish._quoted(q, 3)
+    fish.quote_max_mb = size * 0.99
+    assert fish._quoted(q, 3) == []
+    fish.quote_max_mb = 0
+    assert fish._quoted(q, 3) == []
+
+
+def test_the_limit_can_be_set(tmp_path, monkeypatch):
+    assert FishEngine(state_dir=tmp_path / "a", name="t").quote_max_mb == 40
+    monkeypatch.setenv("LINAFISH_QUOTE_MAX_MB", "1000")
+    assert FishEngine(state_dir=tmp_path / "b", name="t").quote_max_mb == 1000
+
+
+def test_a_number_is_not_taken_for_a_rare_word(fish):
+    """The basis never counts numbers. Picked first, they let nearly every text through."""
+    seen = []
+
+    class Text(str):
+        def __contains__(self, w):
+            seen.append(w)
+            return str.__contains__(self, w)
+
+    for c in fish.fish.crystals:
+        c.text = Text(c.text)
+    fish._quoted("15 20 lanterns on the north pier before 15 20 fog", 3)
+    assert "Lanterns" in seen and "15" not in seen[:3]
+
+
 def test_a_whole_page_is_left_to_gamma(fish):
     page = " ".join([LONG] * 3)
     assert fish._quoted(page, 3) == [] and _texts(fish, page, 8) == _plain(fish, page, 8)

@@ -207,6 +207,9 @@ class FishEngine:
         # 2.5 basis/drift knobs (second-eat burial). kwarg > env > default.
         self.revec_sync_max = _knob(revec_sync_max, "LINAFISH_REVEC_SYNC_MAX", 2000, int)
         self.drift_min_docs = _knob(drift_min_docs, "LINAFISH_DRIFT_MIN_DOCS", 8, int)
+        # Millions of characters of crystal text up to which taste looks for quotes (#87). It reads
+        # all of it on each ask. 0 turns the rule off; a large number keeps it on for any fish.
+        self.quote_max_mb = _knob(None, "LINAFISH_QUOTE_MAX_MB", 40.0, float)
         self.drift_min_frac = _knob(drift_min_frac, "LINAFISH_DRIFT_MIN_FRAC", 0.05, float)
         self.drift_sample = _knob(drift_sample, "LINAFISH_DRIFT_SAMPLE", 16, int)
         self.drift_novel = _knob(drift_novel, "LINAFISH_DRIFT_NOVEL", DRIFT_NOVEL_DEFAULT, float)
@@ -3607,17 +3610,22 @@ class FishEngine:
         Cost follows the amount of text, so most crystals are ruled out without being lowercased
         or cut up. A crystal may miss at most ``spare`` runs. Pick the rarest words that between
         them sit in more than ``spare`` runs: a crystal holding none of those misses too many.
-        Those words are looked for as written, Capitalised and in CAPITALS.
+        Those words are looked for in lower case, Capitalised and in CAPITALS. What is left is
+        reading every text once, so a fish over ``quote_max_mb`` is answered by gamma alone.
         """
         import re
         words = re.findall(r"\w+", (text or "").lower())
         if limit < 1 or not self.QUOTE_WORDS[0] <= len(words) <= self.QUOTE_WORDS[1]:
             return []
+        if sum(len(c.text or "") for c in self.fish.crystals) > self.quote_max_mb * 1e6:
+            return []
         runs = list(dict.fromkeys(zip(words, words[1:], words[2:])))
         need = int(max(2, -(-len(runs) * self.QUOTE_SHARE // 1)))
         spare = len(runs) - need
         counts = self.fish.live_vectorizer.token_counts
-        seldom = sorted(set(words), key=lambda w: (counts.get(w, 0), -len(w), w))
+        # No count means unknown, not rare: numbers and names like last_boot are never counted,
+        # and "20" is in nearly every text. Those go last.
+        seldom = sorted(set(words), key=lambda w: (counts.get(w) or float("inf"), -len(w), w))
         probes, covered = [], set()
         for w in seldom:
             mine = {i for i, r in enumerate(runs) if w in r} - covered
