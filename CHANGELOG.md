@@ -28,6 +28,9 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
   - A command that runs once builds the word index each time: about 3 seconds more on a fish of 20,000 memories
     (measured: 3.1 s to load, 2.9 s for the first question, 0.1 s for the next). A server builds it once, and the
     first question after a start or a large feed waits for it.
+  - `LINAFISH_QUOTE_MAX_MB=0` still turns the quote rule off, but it no longer keeps the word index out of memory: the
+    exact-word search is that index (about 50 MB on a fish with 90 MB of text). `LINAFISH_TASTE_SPARSE=off` with
+    `LINAFISH_QUOTE_MAX_MB=0` is the setting that builds none.
   - `fish_match` and `recall` are separate searches and did not change. `fish_match` still answers little for a
     question of a few words.
 - `taste` with `top=0` returns no matches on the exact-word search, as it always did on the old one. It used to return
