@@ -126,3 +126,22 @@ Not yet run: the write-side verbs (compact, revectorize, live, revert, fuse, abs
 | GET /inbox/b | after msg | 200 | 0 | 198 | yes |  |
 | POST /msg/read | empty ids | 400 | 0 | 41 | yes |  |
 | POST /crystals | empty body | 200 | 0 | 56 | yes |  |
+
+## Pass 3: blind questions written by the other two minds, live fish (run 12:27 CST 2026-12-31)
+
+Six questions, four the writers believed held and two not. Pass rule fixed before the run: held = right record in the first two; not held = zero rows or a band that does not say grounded. Rows are judged by the writers, by private letter; this is my own reading.
+
+| question | should hold | first place | right record in first two | band | my reading |
+|---|---|---|---|---|---|
+| T1 | yes | the letter that asked | no | thin | MISS |
+| T2 | yes | the letter that asked | no | thin | MISS |
+| T-NOT | no | the letter that asked | - | thin | pass by rule; 3 rows returned |
+| O1 | yes | the letter that asked | second place, number right, date absent | thin | writer to judge |
+| O2 | yes | the letter that asked | no | thin | MISS |
+| O-NOT | no | the letter that asked | - | grounded | FALSE YES |
+
+| # | finding |
+|---|---|
+| 13 | A served fish that eats its own inbound mail answers a question with the message that asked it: first place in six of six here. A blind run on a live fish must cut the question-carrying records or ask through a door the fish does not eat |
+| 14 | The one `grounded` band of the run sat on a question the store does not hold, with the highest evidence score of the six. The evidence was the question's own words, already eaten. A band the asker can raise by asking cannot serve as the "no" |
+| 15 | Every held question that missed turned on a number or a date (see finding 4) |
