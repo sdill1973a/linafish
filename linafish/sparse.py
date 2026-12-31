@@ -23,7 +23,7 @@ from collections import Counter
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 _WORD = re.compile(r"[a-z0-9]+")
-_PART = re.compile(r"[a-z]+|[0-9]+")
+_PART = re.compile(r"[a-z]{2,}|[0-9]{2,}")   # a part is two characters or more: "s465" adds "465", never "s"
 _BLOB_RUN = re.compile(r"\S{200,}")     # the crystallizer's rule, kept equal by tests/test_sparse_numbers.py
 
 
@@ -43,7 +43,8 @@ def default_tokenize(text: str) -> List[str]:
             # A name with a number stuck to it ("Qwen3", "7pm", "turn37") is kept whole AND as its
             # parts, so "qwen" and "7 pm" still find it as they did when the index was letters only
             # (THX, T13, 2026-12-31: all five of his cases came first on 2.6.0 and found nothing
-            # with whole words alone).
+            # with whole words alone). One-character parts are left out (Olorina, same day: with
+            # them a made-up name like "zzq9" matched every note holding a "9").
             out.extend(_PART.findall(word))
     return out
 

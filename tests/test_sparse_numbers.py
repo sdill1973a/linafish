@@ -27,8 +27,9 @@ NOTES = [
 
 
 def test_index_tokenizer_keeps_digits():
-    # a joined word (letters and digits together) is kept whole AND as its parts; see the next test
-    assert default_tokenize("Build 412 of v2 passed") == ["build", "412", "of", "v2", "v", "2", "passed"]
+    # a joined word (letters and digits together) is kept whole AND as its parts of two or more characters
+    assert default_tokenize("Build 412 of v2 passed") == ["build", "412", "of", "v2", "passed"]
+    assert default_tokenize("turn37 at 7pm") == ["turn37", "turn", "37", "at", "7pm", "pm"]
 
 
 JOINED = [
@@ -96,3 +97,14 @@ def test_replaced_tokenizer_is_still_used_for_the_index():
         eng._sparse = None
         idx = eng._sparse_index()
         assert idx.tokenize("412 anything") == ["only"]
+
+
+def test_a_one_character_part_is_not_indexed():
+    """Olorina, 2026-12-31: parts brought single letters and digits in ("s465" gave "s"; "zzq9" gave "9").
+    A made-up joined name then matched every note holding that one character, where 2.6.0 and 7e66ddc
+    both said nothing. A part must be two characters or more; the whole word is always kept."""
+    assert default_tokenize("s465 T-39 v2.6.0") == ["s465", "465", "t", "39", "v2", "6", "0"]
+    idx = SparseIndex().build(JOINED + ["Section 9 of the plan.", "The cat's bowl is empty."])
+    assert idx.score("zzq9", top=3) == []
+    assert idx.score("s465", top=3) == []
+    assert idx.score("7 pm", top=3)[0][0] == 1
