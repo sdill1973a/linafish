@@ -76,11 +76,20 @@ def test_far_behind_or_shrunk_goes_to_a_thread_and_comes_back(fish):
     assert fish._ready_index().n_docs == len(fish.fish.crystals) and fish._quoted(q, 3)
 
 
-def test_words_without_letters_fall_back_to_reading(fish):
+def test_numbers_are_answered_by_the_index(fish):
+    # Before 2026-12-31 the index kept letters only and this fell back to reading every text.
     fish.eat("Codes 11 22 33 44 55 66 77 were on the crate.", source="k")
     _level(fish)
-    assert fish._may_hold([("11", "22", "33"), ("22", "33", "44"), ("33", "44", "55")], 2) is None
+    near = fish._may_hold([("11", "22", "33"), ("22", "33", "44"), ("33", "44", "55")], 2)
+    assert near is not None and len(near) == 1 and "crate" in fish.fish.crystals[near[0]].text
     assert fish._quoted("11 22 33 44 55 66", 3)
+
+
+def test_words_the_index_cannot_hold_fall_back_to_reading(fish):
+    fish.eat("Flags aa_1 bb_2 cc_3 dd_4 ee_5 ff_6 gg_7 were on the crate.", source="k")
+    _level(fish)
+    assert fish._may_hold([("aa_1", "bb_2", "cc_3"), ("bb_2", "cc_3", "dd_4"), ("cc_3", "dd_4", "ee_5")], 2) is None
+    assert fish._quoted("aa_1 bb_2 cc_3 dd_4 ee_5 ff_6", 3)
 
 
 def test_reading_stops_at_the_cap_with_the_likeliest_first(fish):
