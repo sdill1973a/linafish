@@ -247,7 +247,7 @@ Not done: THX's 600-phrase quote check (T14) rerun with the repair; "1,662" aske
 
 ## Pass 8: MCP `serve`, `watch`, vizmem, and `http` on scratch fish (13:45 CST 2026-12-31, installed 2.6.0 from the pipx binary, one run each)
 
-Scratch fish: 419 crystals eaten from 21 public markdown files of this repo. Every command had an explicit `--state-dir` and name. No live fish touched. Prober for the MCP part: `exp/fish-eval/probe_mcp.py` (raw JSON-RPC over stdio, tallies only).
+Scratch fish: 419 crystals eaten from 21 public markdown files of this repo. Every command had an explicit `--state-dir` and name. No live fish touched. Prober for the MCP part: `exp/fish-eval/probe_mcp.py` (raw JSON-RPC over stdio, tallies only). Cases file, added 13:58 CST after Olorina found it missing: `exp/fish-eval/cases_mcp.json` (26 tool calls; with the six protocol calls in the prober that is the 32). Run: `probe_mcp.py <state-dir> <name> <cwd> <tools-out.json> cases_mcp.json`. The words asked for finding 24: held once `whitelisted`; made-up `zzqvxplomb`; real words not held `recipe for sourdough bread with rye flour` (seven words, to both `fish_taste` and `fish_match`). Olorina on .35 asked two and three not-held words and got "No resonance found", so the ranked list for not-held words depends on which words are asked; mine is one question, one run.
 
 **MCP `serve` (stdio), 32 calls**
 

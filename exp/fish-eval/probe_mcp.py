@@ -65,6 +65,9 @@ def call(case, name, args, timeout=90, show=None):
     row(case, st, o, ms, extra)
     return t
 cases = json.load(open(sys.argv[5])) if len(sys.argv) > 5 else []
+for c in cases:  # "text_repeat": [unit, n] stands for unit * n, so the cases file stays small
+    if "text_repeat" in c["args"]:
+        u, n = c["args"].pop("text_repeat"); c["args"]["text"] = u * n
 for c in cases:
     needle = c.get("expect")
     absent = c.get("absent")
