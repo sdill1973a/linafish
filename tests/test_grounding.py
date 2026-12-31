@@ -311,8 +311,9 @@ def test_gamma_zero_is_below_the_floor_not_unknown():
         "gamma 0.0 means nothing resonated — that can never be grounded"
 
 
-def test_taste_dict_never_grounds_a_zero_match_query(tmp_path):
-    """End to end, on the ARTIFACT that exhibited the defect.
+def test_taste_dict_never_grounds_a_zero_match_query(tmp_path, monkeypatch):
+    """End to end, on the ARTIFACT that exhibited the defect. The dense route (switched to by hand since 2.7.0):
+    on the exact-word route these queries match the crystals that hold their words, so match_count is not 0.
 
     The reproducing corpus (400 crystals, ~41-token vocabulary, dense
     co-occurrence) is checked in as a fixture rather than regenerated, because
@@ -332,6 +333,7 @@ def test_taste_dict_never_grounds_a_zero_match_query(tmp_path):
     if not fixture.exists():                       # fixture ships with the repo
         import pytest
         pytest.skip("zero_resonance_fish fixture missing")
+    monkeypatch.setenv("LINAFISH_TASTE_SPARSE", "off")
     work = tmp_path / "fish"
     shutil.copytree(fixture, work)
     e = FishEngine(state_dir=work, name="RM")

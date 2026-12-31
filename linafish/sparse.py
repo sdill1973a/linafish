@@ -22,13 +22,31 @@ from array import array
 from collections import Counter
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
-_WORD = re.compile(r"[a-z]+")
+_WORD = re.compile(r"[a-z0-9]+")
+_PART = re.compile(r"[a-z]{2,}|[0-9]{2,}")   # a part is two characters or more: "s465" adds "465", never "s"
+_BLOB_RUN = re.compile(r"\S{200,}")     # the crystallizer's rule, kept equal by tests/test_sparse_numbers.py
 
 
 def default_tokenize(text: str) -> List[str]:
-    """The crystallizer's tokenizer (``MIVectorizer.tokenize``): lowercase alpha runs. Kept here
-    so the index and the crystals agree even when no vectorizer is in hand."""
-    return _WORD.findall(text.lower())
+    """The index's own tokenizer: lowercase runs of letters and digits. A run of 200+ characters
+    without a space is skipped first, as the crystallizer does (a picture or file stored as text
+    is never a word).
+
+    It differs from ``MIVectorizer.tokenize`` in one way, on purpose: it keeps digits. The
+    crystallizer's words become axes of meaning and stay letters only; the index is the key a
+    question is looked up by, and a number is often the only telling word in a question
+    ("412 of 412" found nothing before 2026-12-31)."""
+    out: List[str] = []
+    for word in _WORD.findall(_BLOB_RUN.sub(" ", text).lower()):
+        out.append(word)
+        if not (word.isalpha() or word.isdigit()):
+            # A name with a number stuck to it ("Qwen3", "7pm", "turn37") is kept whole AND as its
+            # parts, so "qwen" and "7 pm" still find it as they did when the index was letters only
+            # (THX, T13, 2026-12-31: all five of his cases came first on 2.6.0 and found nothing
+            # with whole words alone). One-character parts are left out (Olorina, same day: with
+            # them a made-up name like "zzq9" matched every note holding a "9").
+            out.extend(_PART.findall(word))
+    return out
 
 
 class SparseIndex:

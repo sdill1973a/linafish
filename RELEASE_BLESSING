@@ -87,3 +87,13 @@ v2.5.3
 # a 2.5.3 fish opens in 2.6.0 and back; privacy gate HARD clean on the tree; Olorina read the docs against the code and
 # approved at f1baf3b. Line typed by Anchor on his instruction, attributed.
 v2.6.0
+
+# 2026-12-31 15:5x CST — Captain authorized this release in session 01L5FeWHb33ainMcaWYB6AJe and the one before it. Told
+# "make exact-word search the default in the fish; it's a release, so it needs your word", he typed at 14:50: "yes - exact
+# word. go". Told an outside review had found a word index that could go stale and that it should be fixed first, the
+# rest shipping as known limits, he typed at 15:19: "Yeah, sort it". HE DID NOT NAME THE NUMBER; 2.7.0 is Anchor's (a
+# default changed, so a minor). Before tagging: 1021 passed / 0 failed locally, CI green on 3.10 to 3.13 at 9d8ebd4;
+# privacy gate HARD clean on the tree; fresh venvs, MCP and command line: a word held once is missed by 2.6.0 from PyPI
+# and found by the 2.7.0 wheel, a made-up word gets nothing, =off misses again; a context-free Opus API review, its
+# findings fixed or named in the changelog and PR #157. Line typed by Anchor on his instruction, attributed.
+v2.7.0

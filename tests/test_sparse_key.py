@@ -62,11 +62,11 @@ def test_engine_taste_sparse_schema_and_tail_growth(monkeypatch):
         r2 = e.taste_sparse("zeppelin harbour", top=1)
         assert r2["ok"] and "zeppelin" in r2["matches"][0]["text"]
         assert e._sparse.n_docs == n_before + 1
-        # env route: taste_dict becomes the sparse taste
-        monkeypatch.setenv("LINAFISH_TASTE_SPARSE", "on")
+        # taste_dict is the sparse taste unless it is switched off (the default since 2.7.0)
+        monkeypatch.delenv("LINAFISH_TASTE_SPARSE", raising=False)
         r3 = e.taste_dict("zeppelin harbour", top=1)
         assert r3["grounding"]["route"] == "sparse"
         assert r3["grounding"]["band"] != "unscored"
-        monkeypatch.delenv("LINAFISH_TASTE_SPARSE")
+        monkeypatch.setenv("LINAFISH_TASTE_SPARSE", "off")
         r4 = e.taste_dict("zeppelin harbour", top=1)
         assert "route" not in r4.get("grounding", {})          # dense route is unmarked, as before

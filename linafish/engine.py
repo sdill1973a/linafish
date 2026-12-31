@@ -3595,9 +3595,10 @@ class FishEngine:
 
     # -- sparse key (exp/sparse-key, 2026-10-17) ---------------------------------------------------------------
     # The crystal's own terms are the retrieval key; the dense vector stays fuel for eating. Built lazily from the
-    # crystals in memory and extended with the tail on every call, so eats need no hook. LINAFISH_TASTE_SPARSE=on
-    # routes taste_dict() here so a served fish can be A/B'd without a new endpoint.
+    # crystals in memory and extended with the tail on every call, so eats need no hook. taste_dict() comes here by
+    # default since 2.7.0; LINAFISH_TASTE_SPARSE=off sends it back to the dense route.
     _sparse: Optional[SparseIndex] = None
+    _sparse_mark: Optional[tuple] = None    # (the list, its first crystal, the last one indexed) the index was built from
     _sparse_lock = threading.Lock()
 
     def _sparse_index(self) -> SparseIndex:
@@ -3647,17 +3648,34 @@ class FishEngine:
             self.warm_index()
         return None
 
+    def _index_tokenizer(self):
+        """The tokenizer the word index is built with. None means the index's own, which keeps
+        digits; the crystallizer's stock one is letters only, and handing it over made every
+        number unfindable. A vectorizer whose tokenizer was replaced (a non-text fish) keeps its own."""
+        vec = self.fish.vectorizer
+        stock = getattr(type(vec), "tokenize", None) is MIVectorizer.tokenize and "tokenize" not in vars(vec)
+        return None if stock else vec.tokenize
+
     def _sparse_index_locked(self, until: Optional[float] = None) -> SparseIndex:
         crystals = self.fish.crystals
         idx = self._sparse
         if idx is None:
-            idx = self._sparse = SparseIndex(tokenize=self.fish.vectorizer.tokenize)
-        if idx.n_docs > len(crystals):          # crystals were dropped (reset/compact) — start over
-            idx = self._sparse = SparseIndex(tokenize=self.fish.vectorizer.tokenize)
+            idx = self._sparse = SparseIndex(tokenize=self._index_tokenizer())
+        # The index is good only for the list it was built from. Start over when crystals were dropped, when the
+        # list itself was replaced (a reload, fusion's re-crystallizing), or when the first or the last crystal
+        # indexed is no longer the one at that place. Until 2.7.0 only the first of these was checked: a fish
+        # emptied and fed back past its old size was answered from the old index, with the text now at an old
+        # position or with nothing. A swap in the middle of the list is not seen; nothing in the package does one.
+        n = idx.n_docs
+        mark = self._sparse_mark
+        if n > len(crystals) or (n and (mark is None or mark[0] is not crystals
+                                        or mark[1] is not crystals[0] or mark[2] is not crystals[n - 1])):
+            idx = self._sparse = SparseIndex(tokenize=self._index_tokenizer())
         for c in crystals[idx.n_docs:]:
             idx.add(c.text or "")
             if until is not None and time.monotonic() > until:
                 break
+        self._sparse_mark = (crystals, crystals[0], crystals[idx.n_docs - 1]) if idx.n_docs else None
         return idx
 
     def _grounding_verdict(self, text: str, top_gamma: float) -> dict:
@@ -3741,8 +3759,8 @@ class FishEngine:
         ranked = idx.score(text, top=0)          # all of them, so a quoted one has its own score below
         best = ranked[0][1] if ranked else 0.0
         shown = [(s, self.fish.crystals[i]) for i, s in ranked]
-        if top:
-            shown = self._keep_quoted(text, shown, top, share=1.0)
+        # top=0 is none, as on the dense route. Before 2.7.0 it was every crystal with a word of the question.
+        shown = self._keep_quoted(text, shown, top, share=1.0) if (top or 0) > 0 else []
         matches = []
         top_ids = set()
         for s, c in shown:
@@ -3769,7 +3787,7 @@ class FishEngine:
 
     def _may_hold(self, runs: list, need: int) -> Optional[list]:
         """Positions of the crystals that hold every word of at least ``need`` runs, by the word index.
-        None when there is no index to ask, or too few of the words are in letters to rule anything out."""
+        None when there is no index to ask, or too few of the words are plain letters and digits to rule anything out."""
         idx = self._ready_index()
         if idx is None:
             return None
@@ -3809,7 +3827,7 @@ class FishEngine:
 
         With the word index built (a server, see ``warm_index``) its lists say which crystals hold
         enough of the words, and only those are read, at any size of fish. The index keeps letters
-        only, so numbers and names like last_boot rule nothing out there, and it skips runs of 200+
+        and digits, so names like last_boot rule nothing out there, and it skips runs of 200+
         characters without a space, so a quote inside one is missed.
 
         Without the index, those words are looked for in lower case, Capitalised and in CAPITALS. What is left is
@@ -3953,7 +3971,11 @@ class FishEngine:
         ``matches``, then check the source. A failure inside the verdict yields
         ``{"band": "error"}`` rather than raising — the taste still returns.
         """
-        if os.environ.get("LINAFISH_TASTE_SPARSE", "off").lower() in ("on", "1", "true"):
+        # The exact-word route answers unless it is switched off. Until 2.7.0 it was the other way round, and a word
+        # a fish held once often did not come back at all: the route below ranks by likeness of meaning.
+        # The value is trimmed of spaces and quotes first: `set X=off && ...` on Windows leaves "off ".
+        switch = os.environ.get("LINAFISH_TASTE_SPARSE", "on").strip().strip("\"'").strip().lower()
+        if switch not in ("off", "0", "false", "no"):
             return self._taste_sparse_raw(text, top=top, no_heat=no_heat)
         total = len(self.fish.crystals)
 
