@@ -42,6 +42,11 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
   matched. It keeps digits now. A name with a number stuck to it ("Qwen3", "7pm") is found whole and by its parts of two
   characters or more.
 
+- The exact-word search could answer from a word index that no longer matched the fish. If the fish was emptied or
+  reloaded and then held as many memories as before, a question got the memory now sitting at an old position, or
+  nothing. The index is rebuilt when the list it was built from has changed. This was in every release with
+  `LINAFISH_TASTE_SPARSE=on`; found in the review of this one.
+
 ### Known limit
 
 - `grounding.band` is still not a yes or a no. On the exact-word search a sentence made up from words the fish holds can

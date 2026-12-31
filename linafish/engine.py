@@ -3598,6 +3598,7 @@ class FishEngine:
     # crystals in memory and extended with the tail on every call, so eats need no hook. taste_dict() comes here by
     # default since 2.7.0; LINAFISH_TASTE_SPARSE=off sends it back to the dense route.
     _sparse: Optional[SparseIndex] = None
+    _sparse_mark: Optional[tuple] = None    # (the list, its first crystal, the last one indexed) the index was built from
     _sparse_lock = threading.Lock()
 
     def _sparse_index(self) -> SparseIndex:
@@ -3660,12 +3661,21 @@ class FishEngine:
         idx = self._sparse
         if idx is None:
             idx = self._sparse = SparseIndex(tokenize=self._index_tokenizer())
-        if idx.n_docs > len(crystals):          # crystals were dropped (reset/compact) — start over
+        # The index is good only for the list it was built from. Start over when crystals were dropped, when the
+        # list itself was replaced (a reload, fusion's re-crystallizing), or when the first or the last crystal
+        # indexed is no longer the one at that place. Until 2.7.0 only the first of these was checked: a fish
+        # emptied and fed back past its old size was answered from the old index, with the text now at an old
+        # position or with nothing. A swap in the middle of the list is not seen; nothing in the package does one.
+        n = idx.n_docs
+        mark = self._sparse_mark
+        if n > len(crystals) or (n and (mark is None or mark[0] is not crystals
+                                        or mark[1] is not crystals[0] or mark[2] is not crystals[n - 1])):
             idx = self._sparse = SparseIndex(tokenize=self._index_tokenizer())
         for c in crystals[idx.n_docs:]:
             idx.add(c.text or "")
             if until is not None and time.monotonic() > until:
                 break
+        self._sparse_mark = (crystals, crystals[0], crystals[idx.n_docs - 1]) if idx.n_docs else None
         return idx
 
     def _grounding_verdict(self, text: str, top_gamma: float) -> dict:
