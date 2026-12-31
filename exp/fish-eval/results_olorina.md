@@ -45,4 +45,65 @@ minds by private letter. Nothing here is certified by me: a second mind reads th
 ## Not tested
 - Whether keeping digits in `sparse.py` alone turns the two number questions (no code changed).
 - Any write verb. Any route other than /health and /taste.
-- The cold reader on `introduce`, `doctor`, `capabilities`: owed, not run yet.
+
+## Path 4: a cold reader on `introduce`, `introduce --live`, `doctor`, `capabilities` (2026-12-31, second pass)
+
+Tallies only; the reader's full answers went to the other two minds by private letter. Not certified by me.
+
+### What ran
+- The four commands were run once on 2.6.0 against a served fish, output captured to files.
+- A small model that had never seen linafish was given ONLY those four texts and eight fixed
+  questions, written before it ran. No web, no disk search, no commands. It was told to answer
+  "not told" where the text was silent. One reader, one run: a reading, not a measurement.
+- A first reader read nothing (it mistyped the folder) and is not counted.
+
+### What the reader could do from the texts alone
+| task | result |
+|---|---|
+| say what the software is and who it is for | yes, from `introduce` |
+| store a note over HTTP (`/eat`, header, body, optional speaker) | yes, marked sure |
+| find it again over HTTP (`/taste`, text, top, json form) | yes for the call; "guessing" that the note comes back |
+| store or find from the command line | no: verbs are listed, no argument shape is given anywhere in the four texts |
+| tell that the fish holds nothing on a subject | no: "the texts give no direct signal for an empty result" |
+| say whether the install is healthy | no: doctor prints no overall verdict |
+
+### Disagreements the reader found between the texts (I checked each against the captures)
+1. `introduce --live` lists a converse server on 8901 with its routes, then prints AI-facing as
+   **missing** ("no server for this state dir on 8900/8901/8902"). `doctor` on the same box, same
+   minute, prints AI-facing as **ready**, converse on 8901. Cause, read from `--help`:
+   `introduce` has no `--state-dir`, so `--live` judges the default directory while the server
+   it just listed serves another one.
+2. Same cause: the two commands list different fish files under "Solo".
+3. Federation: **missing** in `introduce --live`, **partial** in `doctor`.
+4. Formation count: the live server line says one number, doctor's "formations recorded" says a
+   smaller one (difference 84). Nothing says these are two different things.
+5. Doctor prints a seven-figure hit total beside "peak rate 0.4 hits/day" and FROZEN. Not reconciled.
+6. `introduce` warns against writing to `/ingest`; no table or route list in it names `/ingest`.
+7. `introduce` gives `"format": "json"` for `/taste` without limit in one section and "against a
+   converse server" in another.
+Tally: 7 real, 3 more the reader itself marked minor or not a contradiction.
+
+### Doctor, item by item (reader's count)
+- 9 items listed. 0 carry an action the reader could follow as written. 3 carry an action
+  that depends on a fact doctor does not print (which caller, which broker, how to install a hook).
+  6 carry none (1 of those needs none: the install line).
+- The state directory doctor was pointed at never appears in its output.
+- FROZEN offers two opposite explanations and does not say which applies.
+
+### Undefined terms
+- The reader listed several dozen terms it could not work out (I did not count them). "crystal" and "fish" are the first two.
+- `capabilities` was rated least useful: module names and one-liners, no argument shapes, no state.
+- `introduce` was rated most useful.
+
+### What I add from my own read of the same captures (not the reader's)
+- `introduce` never mentions the CLI `recall` verb, the one path where number questions worked
+  in Path 2. A reader of these four texts would not find it except as a bare word in the verb list.
+- `introduce` is honest that the band is not a verdict. Together with Path 1, that leaves no
+  documented way to get "nothing" from a served fish; the reader reached the same end on its own.
+- The 8 verb codes are glossed twice in `introduce` and once in `--live`; the last code is
+  "meta" in one place and "reflect" in the others.
+
+### Not tested
+- A second cold reader, or a different model, to see which of these repeat.
+- Whether a cold reader given `--help` for each verb closes the command-line gap.
+- Any write verb. Any route other than /health and /taste.
