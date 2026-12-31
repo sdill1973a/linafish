@@ -215,3 +215,26 @@ One existing test pinned the old behaviour and was rewritten: `test_quote_index.
 Suite on the patched branch: 996 passed, 7 skipped, exit 0. The 979 quoted in pass 4 was a run on the tag; the two counts are not reconciled row by row.
 
 Not done: a run on a served fish (nothing installed was touched), any fish larger than 35K, any non-text fish. Not on the released line.
+
+## Pass 7: THX's T13 repaired on this branch (13:10 CST 2026-12-31; his shape, my file)
+
+THX's T13 is right and was reproduced here before any change: with 7e66ddc, "qwen" found nothing in a note saying "Qwen3". The test was written first and failed on it. Repair in `sparse.py` (`default_tokenize`): a word that is neither all letters nor all digits is indexed whole and also as its letter and digit parts. Plain words and plain numbers get nothing added.
+
+| Check, this box | 7e66ddc | repaired |
+|---|---|---|
+| `tests/test_sparse_numbers.py` | 6 pass (the new case fails when added) | 7 pass |
+| "qwen", "7 pm", "camera", "turn 37", "40 lb" find the joined name first | 0 of 5 | 5 of 5 |
+| "qwen3", "7pm", "camera4", "turn37", "40lb" find it first | 5 of 5 | 5 of 5 |
+| A number nobody wrote finds nothing | yes | yes |
+| THX's harness, 155 rows | 143 pass | 143 pass, same 12 fails |
+| Full suite | 996 passed, 7 skipped | 997 passed, 7 skipped, 1 xfailed |
+| Word index over one real fish (34,638 rows, read-only): distinct terms | 149,404 | 170,692 |
+| Same: postings | 6,681,291 | 6,952,888 |
+| Same: peak memory of the building process | 108 MB | 112 MB |
+| Same: build time, one run each | 6.2 s | 7.1 s |
+
+| # | Finding |
+|---|---|
+| 23 | Keeping digits joined a name to its number, and a joined name could no longer be asked for by its letters. Indexing the joined word whole and by parts brings all five of THX's cases back and keeps the numbers. Cost on one real fish: 14% more distinct terms, 4% more postings, 4 MB. `test_index_tokenizer_keeps_digits` pinned whole words only and now pins whole plus parts ("v2" gives "v2", "v", "2"). A joined word counts as three words toward a note's length in the ranking; no row in the harness moved from it, and that is the only check made of it. |
+
+Not done: THX's 600-phrase quote check (T14) rerun with the repair; "1,662" asked of a note that says "1662" (his still-missed case); a served fish; a non-text fish. Not on the released line.
