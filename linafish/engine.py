@@ -3750,7 +3750,7 @@ class FishEngine:
         best = ranked[0][1] if ranked else 0.0
         shown = [(s, self.fish.crystals[i]) for i, s in ranked]
         # top=0 is none, as on the dense route. Before 2.7.0 it was every crystal with a word of the question.
-        shown = self._keep_quoted(text, shown, top, share=1.0) if top > 0 else []
+        shown = self._keep_quoted(text, shown, top, share=1.0) if (top or 0) > 0 else []
         matches = []
         top_ids = set()
         for s, c in shown:
@@ -3963,7 +3963,9 @@ class FishEngine:
         """
         # The exact-word route answers unless it is switched off. Until 2.7.0 it was the other way round, and a word
         # a fish held once often did not come back at all: the route below ranks by likeness of meaning.
-        if os.environ.get("LINAFISH_TASTE_SPARSE", "on").lower() not in ("off", "0", "false", "no"):
+        # The value is trimmed of spaces and quotes first: `set X=off && ...` on Windows leaves "off ".
+        switch = os.environ.get("LINAFISH_TASTE_SPARSE", "on").strip().strip("\"'").strip().lower()
+        if switch not in ("off", "0", "false", "no"):
             return self._taste_sparse_raw(text, top=top, no_heat=no_heat)
         total = len(self.fish.crystals)
 

@@ -3688,7 +3688,7 @@ def main():
     recall_p.add_argument("--state-dir", type=_user_path, help="Where fish state lives (default: ~/.linafish/)")
     recall_p.add_argument("--top", type=int, default=10, help="Max results")
 
-    # ask — semantic search
+    # ask — the memories that hold the words of the question
     ask_p = sub.add_parser("ask", help="Ask your fish a question — finds the memories that hold your words")
     ask_p.add_argument("question", help="What to ask")
     ask_p.add_argument("-n", "--name", help="Fish name (default: the one fish in the state dir)")
