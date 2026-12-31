@@ -1,0 +1,73 @@
+"""exp/fish-eval-2026-12-31: the exact-word index keeps numbers.
+
+Found by three evaluators the same day: a question whose only telling words are numbers ("412 of 412") found
+nothing, because both tokenizers kept letters only. Editing sparse.py alone changed nothing: the engine handed the
+index the crystallizer's letters-only tokenizer. What these tests pin: (1) the index's own tokenizer keeps digits;
+(2) a run of 200+ characters without a space (a picture stored as text) still becomes no words, digits or not;
+(3) the blob rule here and in the crystallizer are one pattern, so they cannot drift; (4) the ENGINE's index finds
+a crystal by a number, which is the path that runs; (5) a vectorizer whose tokenizer was replaced (a non-text
+fish) still has its own tokenizer used for the index.
+"""
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from linafish import crystallizer_v3, sparse  # noqa: E402
+from linafish.sparse import SparseIndex, default_tokenize  # noqa: E402
+from linafish.engine import FishEngine  # noqa: E402
+
+
+NOTES = [
+    "The inventory count came back 412 of 412 on the second shelf walk, nothing missing.",
+    "The inventory count came back 398 of 412 on the first shelf walk, fourteen missing.",
+    "The orchard fence was mended before the frost and the gate now swings clean.",
+]
+
+
+def test_index_tokenizer_keeps_digits():
+    assert default_tokenize("Build 412 of v2 passed") == ["build", "412", "of", "v2", "passed"]
+
+
+def test_number_only_phrase_finds_its_note():
+    idx = SparseIndex().build(NOTES)
+    ranked = idx.score("398", top=3)
+    assert ranked and ranked[0][0] == 1
+    assert idx.candidates("398") == 1
+    assert idx.score("777", top=3) == []          # a number nobody wrote is still a loud nothing
+
+
+def test_long_run_with_digits_is_not_words():
+    blob = "iVBORw0KGgo4AAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk" * 5
+    assert len(blob) >= 200
+    assert default_tokenize(blob) == []
+    assert default_tokenize("picture " + blob + " end 42") == ["picture", "end", "42"]
+
+
+def test_blob_rule_matches_the_crystallizer():
+    assert sparse._BLOB_RUN.pattern == crystallizer_v3._BLOB_RUN.pattern
+
+
+def _engine(tmp):
+    eng = FishEngine(state_dir=Path(tmp), name="numbers")
+    for n in NOTES:
+        eng.eat(n, source="test")
+    return eng
+
+
+def test_engine_index_finds_a_crystal_by_its_number():
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = _engine(tmp)
+        out = eng.taste_sparse("398", top=3)
+        assert out["match_count"] == 1
+        assert "398 of 412" in out["matches"][0]["text"]
+
+
+def test_replaced_tokenizer_is_still_used_for_the_index():
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = _engine(tmp)
+        eng.fish.vectorizer.tokenize = lambda text: ["only"]      # a non-text fish brings its own
+        eng._sparse = None
+        idx = eng._sparse_index()
+        assert idx.tokenize("412 anything") == ["only"]

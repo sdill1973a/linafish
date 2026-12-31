@@ -3647,13 +3647,21 @@ class FishEngine:
             self.warm_index()
         return None
 
+    def _index_tokenizer(self):
+        """The tokenizer the word index is built with. None means the index's own, which keeps
+        digits; the crystallizer's stock one is letters only, and handing it over made every
+        number unfindable. A vectorizer whose tokenizer was replaced (a non-text fish) keeps its own."""
+        vec = self.fish.vectorizer
+        stock = getattr(type(vec), "tokenize", None) is MIVectorizer.tokenize and "tokenize" not in vars(vec)
+        return None if stock else vec.tokenize
+
     def _sparse_index_locked(self, until: Optional[float] = None) -> SparseIndex:
         crystals = self.fish.crystals
         idx = self._sparse
         if idx is None:
-            idx = self._sparse = SparseIndex(tokenize=self.fish.vectorizer.tokenize)
+            idx = self._sparse = SparseIndex(tokenize=self._index_tokenizer())
         if idx.n_docs > len(crystals):          # crystals were dropped (reset/compact) — start over
-            idx = self._sparse = SparseIndex(tokenize=self.fish.vectorizer.tokenize)
+            idx = self._sparse = SparseIndex(tokenize=self._index_tokenizer())
         for c in crystals[idx.n_docs:]:
             idx.add(c.text or "")
             if until is not None and time.monotonic() > until:
@@ -3769,7 +3777,7 @@ class FishEngine:
 
     def _may_hold(self, runs: list, need: int) -> Optional[list]:
         """Positions of the crystals that hold every word of at least ``need`` runs, by the word index.
-        None when there is no index to ask, or too few of the words are in letters to rule anything out."""
+        None when there is no index to ask, or too few of the words are plain letters and digits to rule anything out."""
         idx = self._ready_index()
         if idx is None:
             return None
@@ -3809,7 +3817,7 @@ class FishEngine:
 
         With the word index built (a server, see ``warm_index``) its lists say which crystals hold
         enough of the words, and only those are read, at any size of fish. The index keeps letters
-        only, so numbers and names like last_boot rule nothing out there, and it skips runs of 200+
+        and digits, so names like last_boot rule nothing out there, and it skips runs of 200+
         characters without a space, so a quote inside one is missed.
 
         Without the index, those words are looked for in lower case, Capitalised and in CAPITALS. What is left is
