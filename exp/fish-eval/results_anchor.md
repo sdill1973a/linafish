@@ -272,7 +272,7 @@ Scratch fish: 419 crystals eaten from 21 public markdown files of this repo. Eve
 | Find it by its new word, by its number | no, no |
 | Find it by words the store already knew | yes |
 | Eat the same line again | added again (2 copies; CLI `eat` of a held passage skips it) |
-| Eat 200 KB in one call | reply says 1 crystal added; 84% was dropped, said only on stderr |
+| Eat 200 KB in one call | reply says 1 crystal added and carries `chars_dropped` 167232; the 84% line is also on stderr (corrected 13:50 CST, rerun after THX read the reply body on .147) |
 | git commits in the state dir after 4 eats | unchanged (2 before, 2 after) |
 
 **`watch`, 3-second interval**
@@ -322,7 +322,7 @@ Scratch fish: 419 crystals eaten from 21 public markdown files of this repo. Eve
 | 24 | Over MCP a word the store holds once is answered with the same "No resonance found" as a made-up word, while real words the store does not hold get a ranked list (404 "matches") and a 0.488 hit from the tool described as tight. The MCP caller cannot tell held from not held in either direction. Same family as finding 6, worse: here the held word is the one that gets nothing. |
 | 25 | `fish_taste` has no ceiling and an odd floor: top=-1 and top=100000 return nearly the whole store, top=0 returns "No resonance found". (Converse: finding 2.) |
 | 26 | `fish_eat` takes the same line twice and stores two copies; the CLI skips a passage it already holds. |
-| 27 | `fish_eat` of 200 KB keeps the first 32,768 characters and reports one crystal added. The 84% dropped is said on stderr only, which an MCP client does not show the model. |
+| 27 | `fish_eat` of 200 KB keeps the first 32,768 characters and reports one crystal added. CORRECTED 13:50 CST: the reply body does carry `chars_dropped` (167232 on my rerun, one run, scratch fish, 2.6.0), so an MCP client can see the loss. My first write-up said "stderr only"; that was wrong, my prober did not print that field. What stands: `crystals_added: 1` with no word that the crystal is partial unless the reader looks for the extra field. |
 | 28 | `watch` eats a random binary file as a crystal. |
 | 29 | `watch` labels sources two ways in one run: files present at start carry the folder as source, files dropped later carry the bare file name (no folder, so two files of one name in different subfolders look the same). |
 | 30 | `watch` printed nothing to a redirected stdout in 80 seconds and 8 events; whatever it logs is lost on SIGTERM. |
