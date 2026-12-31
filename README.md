@@ -43,7 +43,7 @@ daily but not covered by CI.
 ```bash
 linafish go ~/my-writing --no-serve                    # build a fish from a folder of your writing
 linafish check -n my-writing                           # how it's doing, and what to do next
-linafish ask "what do I keep coming back to" -n my-writing    # ranked by meaning
+linafish ask "how do I handle things that break" -n my-writing   # the memories that hold your words, best first
 linafish recall "garden" -n my-writing                 # exact words
 linafish eat new-entry.txt -n my-writing               # feed it one more file
 ```

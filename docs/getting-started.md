@@ -75,14 +75,18 @@ linafish recall "garden"
 linafish check -n my-writing
 ```
 
-- **`ask`** matches by meaning. It returns the closest passages with a score:
+- **`ask`** finds the passages that hold the words of your question, best first. The first score always reads 1.000;
+  `Loudness` says how much of the question was found together in one passage. A question with no word the fish holds
+  gets no answer. (Before 2.7.0 `ask` ranked by likeness of meaning; `LINAFISH_TASTE_SPARSE=off` brings that back.)
 
   ```
-  Query keywords: how, break, things, that, handle
-  Matches: 3 from 4 crystals
+  Query keywords: that, handle, things, break, i
+  Matches: 2 from 3 crystals
 
-  [0.505] src=monday.txt | ts=... | had, but, them, than, longer
-    I spent the morning fixing the garden fence. The posts had rotted at ...
+  Loudness: 0.51 of the question found together in one memory
+
+  [1.000] src=wednesday.txt | ts=... | speaker=unknown | break, broke, build, first, handle
+    The build broke twice today. I handle things that break by walking first.
   ```
 
 - **`recall`** matches literal words:
