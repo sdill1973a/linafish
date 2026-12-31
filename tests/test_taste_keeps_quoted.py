@@ -45,8 +45,10 @@ def test_a_quoted_crystal_is_in_the_answer(fish, q):
         assert any("seven lanterns" in t for t in got) and len(got) <= top
 
 
-def test_the_rule_is_what_does_it(fish):
-    """At least one of these is missed without it, or the test above proves nothing."""
+def test_the_rule_is_what_does_it(fish, monkeypatch):
+    """At least one of these is missed without it, or the test above proves nothing. The dense route:
+    it is the one that ranks by the vector this test blanks."""
+    monkeypatch.setenv("LINAFISH_TASTE_SPARSE", "off")
     q = "the north pier before the fog rolled over the breakwater"
     fish.fish.crystals[-1].mi_vector = [0.0] * len(fish.fish.crystals[-1].mi_vector)
     assert not any("seven lanterns" in t for t in _plain(fish, q))

@@ -112,7 +112,19 @@ def test_load_state_blank_lines_are_not_counted_as_losses(tmp_path, caplog):
 
 # 3 ---------------------------------------------------------------------------
 
-def test_one_document_fish_says_no_vocab_not_too_short(tmp_path):
+def test_one_document_fish_answers_by_its_words(tmp_path, monkeypatch):
+    """Since 2.7.0 the exact-word route is the default, and it needs no axes: one document is enough."""
+    monkeypatch.delenv("LINAFISH_TASTE_SPARSE", raising=False)
+    engine = FishEngine(state_dir=tmp_path / "state", name="solo")
+    engine.eat(NOTE, source="note.txt")
+    assert engine.fish.vocab == []
+    d = engine.taste_dict("patient structure before growth", no_heat=True)
+    assert d["ok"] is True and "trellis" in d["matches"][0]["text"]
+    assert engine.taste_dict("zzqx vorbleck", no_heat=True)["matches"] == []
+
+
+def test_one_document_fish_says_no_vocab_not_too_short(tmp_path, monkeypatch):
+    monkeypatch.setenv("LINAFISH_TASTE_SPARSE", "off")       # the dense route: it is the one that needs axes
     engine = FishEngine(state_dir=tmp_path / "state", name="solo")
     r = engine.eat(NOTE, source="note.txt")
     assert r["crystals_added"] == 1

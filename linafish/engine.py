@@ -3595,8 +3595,8 @@ class FishEngine:
 
     # -- sparse key (exp/sparse-key, 2026-10-17) ---------------------------------------------------------------
     # The crystal's own terms are the retrieval key; the dense vector stays fuel for eating. Built lazily from the
-    # crystals in memory and extended with the tail on every call, so eats need no hook. LINAFISH_TASTE_SPARSE=on
-    # routes taste_dict() here so a served fish can be A/B'd without a new endpoint.
+    # crystals in memory and extended with the tail on every call, so eats need no hook. taste_dict() comes here by
+    # default since 2.7.0; LINAFISH_TASTE_SPARSE=off sends it back to the dense route.
     _sparse: Optional[SparseIndex] = None
     _sparse_lock = threading.Lock()
 
@@ -3749,8 +3749,8 @@ class FishEngine:
         ranked = idx.score(text, top=0)          # all of them, so a quoted one has its own score below
         best = ranked[0][1] if ranked else 0.0
         shown = [(s, self.fish.crystals[i]) for i, s in ranked]
-        if top:
-            shown = self._keep_quoted(text, shown, top, share=1.0)
+        # top=0 is none, as on the dense route. Before 2.7.0 it was every crystal with a word of the question.
+        shown = self._keep_quoted(text, shown, top, share=1.0) if top > 0 else []
         matches = []
         top_ids = set()
         for s, c in shown:
@@ -3961,7 +3961,9 @@ class FishEngine:
         ``matches``, then check the source. A failure inside the verdict yields
         ``{"band": "error"}`` rather than raising — the taste still returns.
         """
-        if os.environ.get("LINAFISH_TASTE_SPARSE", "off").lower() in ("on", "1", "true"):
+        # The exact-word route answers unless it is switched off. Until 2.7.0 it was the other way round, and a word
+        # a fish held once often did not come back at all: the route below ranks by likeness of meaning.
+        if os.environ.get("LINAFISH_TASTE_SPARSE", "on").lower() not in ("off", "0", "false", "no"):
             return self._taste_sparse_raw(text, top=top, no_heat=no_heat)
         total = len(self.fish.crystals)
 
