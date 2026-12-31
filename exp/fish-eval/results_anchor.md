@@ -127,7 +127,7 @@ Not yet run: the write-side verbs (compact, revectorize, live, revert, fuse, abs
 | POST /msg/read | empty ids | 400 | 0 | 41 | yes |  |
 | POST /crystals | empty body | 200 | 0 | 56 | yes |  |
 
-## Pass 3: blind questions written by the other two minds, live fish (run 12:27 CST 2026-12-31)
+## Pass 3: blind questions written by the other two minds, live fish (run by 12:25 CST 2026-12-31, from file times)
 
 Six questions, four the writers believed held and two not. Pass rule fixed before the run: held = right record in the first two; not held = zero rows or a band that does not say grounded. Rows are judged by the writers, by private letter; this is my own reading.
 
@@ -145,3 +145,43 @@ Six questions, four the writers believed held and two not. Pass rule fixed befor
 | 13 | A served fish that eats its own inbound mail answers a question with the message that asked it: first place in six of six here. A blind run on a live fish must cut the question-carrying records or ask through a door the fish does not eat |
 | 14 | The one `grounded` band of the run sat on a question the store does not hold, with the highest evidence score of the six. The evidence was the question's own words, already eaten. A band the asker can raise by asking cannot serve as the "no" |
 | 15 | Every held question that missed turned on a number or a date (see finding 4) |
+
+## Pass 4: write-side CLI verbs on a scratch fish (run 12:30 CST 2026-12-31, installed 2.6.0)
+
+Each verb on its own fresh copy of a 511-crystal scratch fish built from this repo's docs. Explicit `--state-dir`, a neutral working folder, and a throwaway HOME so no default path could reach a real fish. No file landed in the working folder or in HOME on any verb. The repo's own test suite on the tag, same day: 979 passed, 8 skipped, 1 xfailed, exit 0, 132 s.
+
+| verb | case | exit | s | crystals | what it did |
+|---|---|---|---|---|---|
+| history | plain | 0 | 0.3 | 511 | three commits listed |
+| diff | plain | 0 | 0.3 | 511 | stat and body |
+| eat | one new line | 0 | 0.4 | 511 to 512 | one commit |
+| eat | same line again | 0 | 0.2 | 512 | "already held (skipped)" |
+| recall | a number | 0 | 0.2 | 512 | 11 rows (CLI recall keeps digits; see finding 5) |
+| revert | after that eat and recall | 1 | 0.3 | 512 | refused: feedback file changed and not committed |
+| compact | plain | 0 | 3.9 | 511 | vocab 200 to 200, formations 80 to 80, one commit |
+| revectorize | plain | 0 | 4.0 | 511 | survived 80, dissolved 0, emerged 0 |
+| live | plain, then again | 0, 0 | 0.4 | 511 | "now living", then "already living" |
+| session | start, status, end | 0 | 0.3 | 511 | branch made, merged back |
+| session | end a second time | 0 | 0.2 | 511 | prints "Failed: Not on a session branch" |
+| listen stdin | one line, then the same | 0, 0 | - | 511 to 512, 512 | landed 1, then refused 1 duplicate, both counted in the summary |
+| absorb | 20 rows of its own crystals file | 0 | 1.4 | 511 to 531 | 20 absorbed |
+| absorb | a file that is not there | 0 | 0.3 | 531 | prints "Error: File not found" |
+| seal | plain | 0 | 0.3 | 511 | sealed, timestamp given |
+| eat | after seal | 1 | 0.2 | 511 | refused, says sealed |
+| live | after seal | 0 | 0.3 | 511 | prints "now living"; state has sealed and living both true; eat still refused |
+| feedback | plain | 0 | 0.1 | 511 | usage report |
+| fuse | six files, two levels | 0 | 24.6 | - | summary written |
+| school | init, eat, status (no members) | 0 | 0.1 | 0 to 1 central | as stated |
+| watch | 12 s, one file dropped in at 4 s | killed at 12 s | 12 | 511 to 512 | ate it; printed nothing before the kill |
+| vizmem list | plain | 0 | 0.1 | - | "no bindings yet" |
+| compact | a fish name that does not exist | 0 | 0.2 | - | "Empty fish. Nothing to do."; no file made |
+
+| # | finding |
+|---|---|
+| 16 | `revert` of the last eat fails once anything has read the fish in between: a recall leaves the feedback file changed and uncommitted, and the merge aborts. The exit code is honest (1). The undo for a bad eat is therefore gone after the first read |
+| 17 | Three failures exit 0: `absorb` of a missing file, `session end` when not on a session branch, `compact` on a fish name that does not exist. A script cannot tell these from success |
+| 18 | `live` on a sealed fish prints "now living, its vocabulary will grow" and sets the living flag; the fish stays sealed and still refuses to eat. The message is false for a sealed fish |
+| 19 | `absorb` does not skip what the fish already holds: 20 of 20 rows already held were stored a second time. `eat` and `listen` both skip duplicates and say so |
+| 20 | `status` takes a path to the `.fish.md`; every other verb here takes `-n` and `--state-dir`. Passing those to `status` is a usage error |
+
+Not run, with the reason: `update` (it would change the installed build under test), `bridge` (reaches an outside service), `vizmem mint` and `sketch` (render on the shared GPU), `serve` and `http` (next pass).
