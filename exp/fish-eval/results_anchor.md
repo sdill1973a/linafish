@@ -216,7 +216,7 @@ Suite on the patched branch: 996 passed, 7 skipped, exit 0. The 979 quoted in pa
 
 Not done: a run on a served fish (nothing installed was touched), any fish larger than 35K, any non-text fish. Not on the released line.
 
-## Pass 7: THX's T13 repaired on this branch (13:10 CST 2026-12-31; his shape, my file)
+## Pass 7: THX's T13 repaired on this branch (13:02 CST 2026-12-31; his shape, my file)
 
 THX's T13 is right and was reproduced here before any change: with 7e66ddc, "qwen" found nothing in a note saying "Qwen3". The test was written first and failed on it. Repair in `sparse.py` (`default_tokenize`): a word that is neither all letters nor all digits is indexed whole and also as its letter and digit parts. Plain words and plain numbers get nothing added.
 
