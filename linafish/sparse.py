@@ -23,6 +23,7 @@ from collections import Counter
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 _WORD = re.compile(r"[a-z0-9]+")
+_PART = re.compile(r"[a-z]+|[0-9]+")
 _BLOB_RUN = re.compile(r"\S{200,}")     # the crystallizer's rule, kept equal by tests/test_sparse_numbers.py
 
 
@@ -35,7 +36,16 @@ def default_tokenize(text: str) -> List[str]:
     crystallizer's words become axes of meaning and stay letters only; the index is the key a
     question is looked up by, and a number is often the only telling word in a question
     ("412 of 412" found nothing before 2026-12-31)."""
-    return _WORD.findall(_BLOB_RUN.sub(" ", text).lower())
+    out: List[str] = []
+    for word in _WORD.findall(_BLOB_RUN.sub(" ", text).lower()):
+        out.append(word)
+        if not (word.isalpha() or word.isdigit()):
+            # A name with a number stuck to it ("Qwen3", "7pm", "turn37") is kept whole AND as its
+            # parts, so "qwen" and "7 pm" still find it as they did when the index was letters only
+            # (THX, T13, 2026-12-31: all five of his cases came first on 2.6.0 and found nothing
+            # with whole words alone).
+            out.extend(_PART.findall(word))
+    return out
 
 
 class SparseIndex:

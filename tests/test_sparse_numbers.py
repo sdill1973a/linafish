@@ -27,7 +27,32 @@ NOTES = [
 
 
 def test_index_tokenizer_keeps_digits():
-    assert default_tokenize("Build 412 of v2 passed") == ["build", "412", "of", "v2", "passed"]
+    # a joined word (letters and digits together) is kept whole AND as its parts; see the next test
+    assert default_tokenize("Build 412 of v2 passed") == ["build", "412", "of", "v2", "v", "2", "passed"]
+
+
+JOINED = [
+    "The model was moved to Qwen3 last August.",
+    "Dinner is at 7pm at the hall.",
+    "Camera4 lost its feed after the storm.",
+    "The reply at turn37 was the one he kept.",
+    "A 40lb bag of feed is in the shed.",
+    "The orchard fence was mended before the frost.",
+]
+
+
+def test_a_name_with_a_number_stuck_to_it_is_found_by_its_parts():
+    """THX, T13, 2026-12-31: keeping digits made 'Qwen3' one word, so 'qwen' found nothing.
+    All five came first on 2.6.0 (letters only). The whole word and its parts are both indexed."""
+    idx = SparseIndex().build(JOINED)
+    for question, doc in [("qwen", 0), ("7 pm", 1), ("camera", 2), ("turn 37", 3), ("40 lb", 4)]:
+        ranked = idx.score(question, top=3)
+        assert ranked and ranked[0][0] == doc, question
+    for question, doc in [("qwen3", 0), ("7pm", 1), ("camera4", 2), ("turn37", 3), ("40lb", 4)]:
+        ranked = idx.score(question, top=3)       # the whole name still finds it, and first
+        assert ranked and ranked[0][0] == doc, question
+    assert idx.score("zebra9", top=3) == []                                          # still a loud nothing
+    assert default_tokenize("plain words 412") == ["plain", "words", "412"]          # nothing added to plain words
 
 
 def test_number_only_phrase_finds_its_note():
