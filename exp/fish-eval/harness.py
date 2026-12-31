@@ -6,7 +6,8 @@
 WHAT IT TOUCHES: a new temporary folder, used as home and as state directory. No real fish is read or written.
 It tests whichever linafish the running Python imports; --repo puts a checkout in front. The version printed is
 the one the child process reported, never the one in the repo.
-A row passes only when the answer holds what it should, not just on status 200 or exit 0.
+A row passes when the answer holds a word or value only a right answer would hold. Rows named "runs" check less: a clean
+exit and the usual heading, not whether the content is good.
 NOT RUN, by the sheet's rules: seal, update, feedback, bridge. Not run because they need a broker, a model key or
 never return: room, listen, watch, demo, serve (MCP over stdio).
 """
@@ -25,6 +26,7 @@ FACTS = [
     ("other", "The baker's youngest child refused to go near the pond after the goose incident.", "Which kid is scared of water birds?", "goose incident"),
     ("other", "Nobody could start the tractor until someone noticed the tank was dry.", "Why wouldn't the farm vehicle run?", "tractor"),
 ]
+BLOB = "data:image/png;base64," + "Qm9v/Zm9x+" * 30  # a picture stored as text: its pieces are not words
 ABSENT = ["What colour is the mayor's submarine?", "Who won the chess tournament in Reykjavik?",
           "What does locker 7777 hold?", "Which gate did the ferry choose for its birthday?"]
 FILLER = ["The {a} was {v} by the {b} on a quiet {d}, and the {c} wrote it down before supper.".format(a=a, v=v, b=b, c=c, d=d)
@@ -116,6 +118,8 @@ def blind(g, port):
         hits = [i + 1 for i, m in enumerate(d.get("matches", [])) if mark.lower() in m.get("text", "").lower()]
         ok = bool(hits) and hits[0] <= 2; tally.setdefault(kind, []).append(ok)
         row(g, f"held/{kind}: {q}", ok, f"rank {hits[0] if hits else '-'} band {(d.get('grounding') or {}).get('band')} n={d.get('match_count')}")
+    d = js(call(port, "POST", "/taste", {"text": "Qm9v Zm9x", "format": "json", "top": 5, "no_heat": True})[1]) or {}
+    row(g, "a picture stored as text is not indexed as words", not any("pasted a picture" in m.get("text", "") for m in d.get("matches", [])), f"n={d.get('match_count')}")
     for q in ABSENT:
         d = js(call(port, "POST", "/taste", {"text": q, "format": "json", "top": 5, "no_heat": True})[1]) or {}
         band = (d.get("grounding") or {}).get("band"); ok = not d.get("matches") or band != "grounded"; tally.setdefault("absent", []).append(ok)
@@ -127,39 +131,45 @@ def main():
     b = Box(a.repo); ver = b.cli("--version")[1].strip(); print("version that answered:", ver, "| python", sys.version.split()[0], "|", sys.platform)
     src = b.root / "writing"; src.mkdir()
     for i, t in enumerate([f[1] for f in FACTS] + FILLER): (src / f"note_{i:03}.md").write_text(t + "\n", encoding="utf-8")
+    (src / "pasted.md").write_text(f"Somebody pasted a picture of the slipway in here {BLOB} and then went home.\n", encoding="utf-8")
     st = b.root / "state"; N = "practice"; S = ["-n", N, "--state-dir", st]
     G = "cli"
     def t(name, args, want, codes=(0,), **k):
         c, o = b.cli(*args, **k); row(G, name, c in codes and re.search(want, o, re.I | re.S) is not None and "Traceback" not in o, f"exit {c} {o.strip()[-110:]}"); return o
-    t("go", ["go", src, *S, "--no-serve"], r"\w")
+    t("go", ["go", src, *S, "--no-serve"], r"Fish now holds \d+")
     made = sorted(p.name for p in st.glob("*")) if st.exists() else []; row(G, "go leaves crystals on disk", any("crystals" in m for m in made), made[:9])
     n0 = sum(1 for _ in open(next(st.glob("*crystals.jsonl")), encoding="utf-8")) if any("crystals.jsonl" in m for m in made) else 0
-    t("go again adds nothing", ["go", src, *S, "--no-serve"], r"\w")
+    t("go again", ["go", src, *S, "--no-serve"], r"already|Fish now holds \d+|crystals")
     n1 = sum(1 for _ in open(next(st.glob("*crystals.jsonl")), encoding="utf-8")) if n0 else 0; row(G, "second go: same crystal count", n0 and n0 == n1, f"{n0} then {n1}")
-    c, o = b.cli("go", src, *S, "--no-serve"); shorts = b.root / "short"; shorts.mkdir(); SHORT = "Pier 12 floods at noon in May."; (shorts / "a.md").write_text(SHORT + "\n", encoding="utf-8"); (shorts / "b.md").write_text(FACTS[0][1] + "\n", encoding="utf-8")
+    shorts = b.root / "short"; shorts.mkdir(); SHORT = "Pier 12 floods at noon in May."; (shorts / "a.md").write_text(SHORT + "\n", encoding="utf-8"); (shorts / "b.md").write_text(FACTS[0][1] + "\n", encoding="utf-8")
     c, o = b.cli("go", shorts, "-n", "tiny", "--state-dir", b.root / "tiny", "--no-serve"); kept = any("Pier" in l for f in (b.root / "tiny").glob("*crystals.jsonl") for l in open(f, encoding="utf-8"))
     row(G, "a 30-letter note is kept, or go says it was skipped", kept or re.search(r"skip|too short", o, re.I) is not None, f"kept {kept}; said: {' '.join(re.findall(r'Found [^.]*[.]', o))}")
     one = b.root / "one.md"; one.write_text("The surveyor Quillon buried a tin of maps beside the north well.\n", encoding="utf-8")
-    t("eat", ["eat", one, *S], r"\w"); t("recall finds eaten text", ["recall", "Quillon", *S], "Quillon")
-    t("recall finds a number", ["recall", "4471", *S], "sextant"); t("recall of an absent word says so", ["recall", "xylophonist", *S], r"no |not |0 |nothing", codes=(0, 1))
-    t("ask", ["ask", "What happened to the ferry Marigold?", *S], "Marigold")
+    t("eat", ["eat", one, *S], r"crystal"); t("recall finds eaten text", ["recall", "Quillon", *S], "north well")
+    t("recall finds a number", ["recall", "4471", *S], "sextant"); t("recall of an absent word says so", ["recall", "xylophonist", *S], r"No crystals", codes=(0, 1))
+    t("ask", ["ask", "What happened to the ferry Marigold?", *S], "repainted green")
     fm = next(st.glob("*.fish.md"), st / f"{N}.fish.md"); t("status", ["status", fm], r"\d"); t("taste", ["taste", fm], r"\w{4}")
-    for v in ("check", "whisper", "history", "diff", "soul"): t(v, [v, *S], r"\w{4}")
-    t("meditate", ["meditate", "harbour", *S], r"\w{4}"); t("meditate --json is JSON", ["meditate", "harbour", *S, "--json"], r"[\[{]")
-    t("emerge", ["emerge", N, "--state-dir", st], r"\w{4}"); t("hunt --status", ["hunt", N, "--state-dir", st, "--status"], r"\w{4}")
-    t("session status", ["session", "status", *S], r"\w{4}"); t("session start", ["session", "start", "trial", *S], r"\w{4}"); t("session end", ["session", "end", *S], r"\w{4}")
-    t("classify", ["classify", "--user", "What did we decide about the boat?", "--assistant", "We decided to sell the boat because the hull is rotten."], r"\w")
-    t("heart", ["heart", "the ferry and the harbour fire", "--state-dir", st], r"", codes=(0,))
-    t("style list", ["style", "list", "--state-dir", b.root / "side"], r"\w"); t("daily list", ["daily", "list", "--state-dir", b.root / "side"], r"\w")
-    t("keeper init", ["keeper", "init", "lamp", "holds what we know about the harbour", "--seed", src, "--state-dir", b.root / "side"], r"\w"); t("keeper invoke", ["keeper", "invoke", "lamp", "ferry Marigold harbour fire", "--state-dir", b.root / "side"], "Marigold")
-    t("vizmem list", ["vizmem", "list", "--state-dir", b.root / "side"], r"\w")
-    t("school init", ["school", "init", "--state-dir", b.root / "school", "--central-dir", st], r"\w"); t("school status", ["school", "status", "--state-dir", b.root / "school", "--central-dir", st], r"\w")
-    t("doctor", ["doctor", "--state-dir", st, "--name", N], r"python", codes=(0, 1)); t("capabilities", ["capabilities"], "taste"); t("introduce", ["introduce"], "fish")
-    t("fuse", ["fuse", src, "-n", "iron", "--state-dir", b.root / "fuse"], r"\w", timeout=400)
+    for v, w in (("check", r"fed me \d+ entries"), ("whisper", r"you wrote"), ("history", r"\d+c \d+f"), ("diff", r"crystals: \d+"), ("soul", r"FORMATIONS")): t(v + " runs", [v, *S], w)
+    t("meditate finds the harbour note", ["meditate", "harbour", *S], "repainted green"); t("meditate --json is JSON", ["meditate", "harbour", *S, "--json"], r"[\[{]")
+    t("emerge", ["emerge", N, "--state-dir", st], r"phase|emergent"); t("hunt --status", ["hunt", N, "--state-dir", st, "--status"], r"Caught: \d")
+    t("session status", ["session", "status", *S], r"Crystals: \d+"); t("session start", ["session", "start", "trial", *S], r"started: trial"); t("session end", ["session", "end", *S], r"merged: trial")
+    t("classify", ["classify", "--user", "What did we decide about the boat?", "--assistant", "We decided to sell the boat because the hull is rotten."], r'"score": ')
+    t("heart runs (silence is allowed)", ["heart", "the ferry and the harbour fire", "--state-dir", st], r"", codes=(0,))
+    side = b.root / "side"; t("style add", ["style", "add", "plain", "short sentences, no fuss", "--voice-from", src, "--state-dir", side], r"plain"); t("style list shows it", ["style", "list", "--state-dir", side], r"plain")
+    t("style invoke answers from its own notes", ["style", "invoke", "plain", "ferry harbour fire", "--state-dir", side], "repainted green")
+    days = b.root / "days"; days.mkdir(); [(days / f"2026-01-05-{i}.md").write_text(x[1] + " " + FILLER[i] + "\n", encoding="utf-8") for i, x in enumerate(FACTS)]
+    t("daily build --date builds that day", ["daily", "build", "--date", "2026-01-05", "--source", days, "--state-dir", b.root / "side2"], r"2026-01-05"); t("daily build DATE", ["daily", "build", "2026-01-05", "--source", days, "--state-dir", side], r"built for 2026-01-05"); t("daily list shows it", ["daily", "list", "--state-dir", side], r"2026-01-05"); t("daily info", ["daily", "info", "2026-01-05", "--state-dir", side], r"2026-01-05")
+    t("keeper init", ["keeper", "init", "lamp", "holds what we know about the harbour", "--seed", src, "--state-dir", side], r"lamp"); t("keeper invoke answers from its own notes", ["keeper", "invoke", "lamp", "ferry Marigold harbour fire", "--state-dir", side], "repainted green")
+    t("vizmem list", ["vizmem", "list", "--state-dir", side], r"no bindings")
+    sch = ["--state-dir", b.root / "school", "--central-dir", b.root / "school_mouth"]
+    t("school init", ["school", "init", *sch], r"initialized"); t("school add", ["school", "add", "boats", *sch], r"Added member: boats"); t("school eat a folder", ["school", "eat", src, *sch], r"boats: \+[1-9]"); t("school eat text", ["school", "eat", "The ferry Marigold left the harbour at dawn with two passengers.", *sch], r"Central: \+1"); t("school status", ["school", "status", *sch], r"1 member")
+    ix = b.root / "ix.json"; t("afferent build", ["afferent", "build", b.root / "school", ix], r"indexed 1 "); t("afferent route wakes the member", ["afferent", "route", ix, FILLER[0]], r"boats")
+    t("doctor", ["doctor", "--state-dir", st, "--name", N], r"python", codes=(0, 1)); t("capabilities", ["capabilities"], "taste"); t("introduce", ["introduce"], "End of AI briefing")
+    t("fuse", ["fuse", src, "-n", "iron", "--state-dir", b.root / "fuse"], r"fusion_result", timeout=400)
     copy = b.root / "copy"; shutil.copytree(st, copy); C = ["-n", N, "--state-dir", copy]
-    t("live", ["live", *C], r"\w"); t("compact", ["compact", *C], r"\w"); t("revectorize", ["revectorize", *C], r"\w", timeout=400); t("recall still works after those three", ["recall", "Quillon", *C], "Quillon")
-    t("absorb", ["absorb", next(st.glob("*crystals.jsonl"), one), "-n", "second", "--state-dir", b.root / "absorbed"], r"\w")
-    t("revert refuses or asks without -y", ["revert", *C], r"\w", codes=(0, 1, 2), stdin="n\n")
+    t("live", ["live", *C], r"now living"); t("compact", ["compact", *C], r"Vocab: \d+"); t("revectorize", ["revectorize", *C], r"Epoch: \d+", timeout=400); t("recall still works after those three", ["recall", "Quillon", *C], "north well")
+    t("absorb", ["absorb", next(st.glob("*crystals.jsonl"), one), "-n", "second", "--state-dir", b.root / "absorbed"], r"\d\d absorbed")
+    t("revert refuses or asks without -y", ["revert", *C], r"Cancelled", codes=(1,), stdin="n\n")
     if "speakers" in b.cli("--help")[1]: t("speakers with a missing file says so plainly", ["speakers", b.root / "none.tsv", *C], r"\w", codes=(1, 2))
     row(G, "nothing written to the practice home by --state-dir verbs", not (b.home / ".linafish").exists() or not any((b.home / ".linafish").glob("*crystals*")), [p.name for p in (b.home / ".linafish").glob("*")][:8] if (b.home / ".linafish").exists() else "no folder")
     tallies = {}
