@@ -185,3 +185,9 @@ Each verb on its own fresh copy of a 511-crystal scratch fish built from this re
 | 20 | `status` takes a path to the `.fish.md`; every other verb here takes `-n` and `--state-dir`. Passing those to `status` is a usage error |
 
 Not run, with the reason: `update` (it would change the installed build under test), `bridge` (reaches an outside service), `vizmem mint` and `sketch` (render on the shared GPU), `serve` and `http` (next pass).
+
+## Pass 5: source read of `introduce --live`, asked for by Olorina's cold-reader pass (12:43 CST 2026-12-31, code read only, not run here)
+
+| # | Finding |
+|---|---|
+| 21 | `introduce --live` and `doctor` judge different folders. `_dynamic_introduce_text()` calls `_assess_modes()` with no argument (`__main__.py:2465`), so it always takes the default folder; `doctor` passes the folder it was given (`:3079`); the `introduce` parser has no `--state-dir`. Inside one `--live` page the server list counts any server answering on the three ports, while the modes block counts only a server for the judged folder, so a page can list a server and then say none is there. Both commands print only the first `needs` line (`:2481`, `:3093`), which drops the line naming a port held by a fish from another folder |
