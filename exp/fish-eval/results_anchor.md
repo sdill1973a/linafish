@@ -191,3 +191,27 @@ Not run, with the reason: `update` (it would change the installed build under te
 | # | Finding |
 |---|---|
 | 21 | `introduce --live` and `doctor` judge different folders. `_dynamic_introduce_text()` calls `_assess_modes()` with no argument (`__main__.py:2465`), so it always takes the default folder; `doctor` passes the folder it was given (`:3079`); the `introduce` parser has no `--state-dir`. Inside one `--live` page the server list counts any server answering on the three ports, while the modes block counts only a server for the judged folder, so a page can list a server and then say none is there. Both commands print only the first `needs` line (`:2481`, `:3093`), which drops the line naming a port held by a fish from another folder |
+
+## Pass 6: the number fix, written on this branch only (12:50 CST 2026-12-31; shape from THX's corrected T3)
+
+What changed: `sparse.py` keeps digits (`[a-z0-9]+`) and skips runs of 200+ characters without a space first, the crystallizer's rule; `engine.py` no longer hands the index the crystallizer's letters-only tokenizer. One difference from THX's shape: a vectorizer whose tokenizer was replaced (a non-text fish) still has its own used, so that override is not given up. The crystallizer is untouched, so the axes of meaning stay letters only. Test: `tests/test_sparse_numbers.py`, six cases, five of them failed before the change.
+
+| Measure | Before | After |
+|---|---|---|
+| THX's corrected harness on this box (2.6.0 code of this branch) | 142 of 155 | 143 of 155 |
+| Rows that changed | | one: exact-word search, "What does locker 1185 hold?", fail to pass |
+| Blind number questions, exact-word search | 2 of 3 | 3 of 3 |
+| Blind number questions, default search | 2 of 3 | 2 of 3 (not touched by this change) |
+| Word index over a real fish of 34,629 crystals: distinct terms | 90,710 | 149,396 |
+| Same: postings | 6,058,535 | 6,680,595 |
+| Same: peak memory of the building process | 93 MB | 108 MB |
+
+| # | Finding |
+|---|---|
+| 22 | The fix does what was asked on the exact-word search and nothing else moved in 155 rows. It costs about 65% more distinct terms and 10% more postings on one real fish, 15 MB there. The default search still drops numbers: its tokenizer is the crystallizer's, and changing that changes what a fish learns, which is a different decision. THX's unpatched count on his box was 141 and Olorina's on a third box 141; here it is 142. The one row apart is `daily build --date builds that day`: it passes here (Python 3.12.3, the dated folder is made) and fails on the other two. THX found why: the positional `date` and `--date` share one name in the parser; Python 3.12.3 keeps the date, 3.12.10 loses it (his test on both, not rerun by me). So that finding of his depends on the Python, and this box hides it |
+
+One existing test pinned the old behaviour and was rewritten: `test_quote_index.py` said a quote made only of numbers must fall back to reading every text. With digits in the index the quoted-phrase path now answers it from the index (one crystal, the right one); the fallback is kept and tested with words the index still cannot hold (an underscore inside).
+
+Suite on the patched branch: 996 passed, 7 skipped, exit 0. The 979 quoted in pass 4 was a run on the tag; the two counts are not reconciled row by row.
+
+Not done: a run on a served fish (nothing installed was touched), any fish larger than 35K, any non-text fish. Not on the released line.
