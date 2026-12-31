@@ -23,7 +23,7 @@ A copy of the live 2.4.2 fish, with the letters that carried the questions cut o
 | set | default search | exact-word search |
 |---|---|---|
 | first set, 3 held | 0 of 3 | 1 of 3 |
-| second set, 2 held | 0 of 2 | 1 of 2 certain (first place); the other looks right in second place, writer to judge |
+| second set, 2 held | 0 of 2 | 2 of 2, judged by the writer (one first place; one second place, right file but half an answer) |
 | second set, 1 not held | rows returned, band `thin-recent` | rows returned, band `thin-recent` |
 
 In the second set the default search put the same four-word note first for all three questions, held or not.
