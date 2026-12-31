@@ -176,7 +176,7 @@ def main():
     if "speakers" in b.cli("--help")[1]: t("speakers with a missing file says so plainly", ["speakers", b.root / "none.tsv", *C], r"\w", codes=(1, 2))
     row(G, "nothing written to the practice home by --state-dir verbs", not (b.home / ".linafish").exists() or not any((b.home / ".linafish").glob("*crystals*")), [p.name for p in (b.home / ".linafish").glob("*")][:8] if (b.home / ".linafish").exists() else "no folder")
     tallies = {}
-    for route, env in (("dense", {}), ("sparse", {"LINAFISH_TASTE_SPARSE": "on"})):
+    for route, env in (("dense", {"LINAFISH_TASTE_SPARSE": "off"}), ("sparse", {"LINAFISH_TASTE_SPARSE": "on"})):
         s2 = b.root / f"serve_{route}"; shutil.copytree(st, s2)
         try: p, port = b.serve("converse", s2, N, env)
         except RuntimeError as e: row(f"converse/{route}", "starts", False, e); continue

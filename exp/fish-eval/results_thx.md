@@ -53,6 +53,19 @@ In the second set the default search put the same four-word note first for all t
 
 What held up on both: a second `go` adds nothing; broken JSON and missing text get a clean 400; messages send, show and clear; `/moment` is closed by default; `/shutdown` stops the server; `compact`, `revectorize` and `live` leave a record findable (now checked by the record's own words, not the question's); `style`, `keeper`, `school` and `afferent` do what they say; `revert` asks first; nothing leaks into the home folder when `--state-dir` is given.
 
+## 2.7.0, the published package (16:30 CST 2026-12-31, .147, Windows, Python 3.12.10)
+
+Wheel from PyPI, sha256 13539d0a...0c959, its code identical to tag v2.7.0. Unpacked to one side; the installed fish was not touched. Practice fish, except T22, which ran on a private copy of a real one.
+
+| # | Finding |
+|---|---|
+| T19 | Harness on 2.7.0: 145 of 157. The new default passes what 2.6.0 failed: numbers, and finding a just-eaten line by its new words, on `converse` and on `http`. **My harness was wrong for this release**: its "dense" lane left the switch unset, so on 2.7.0 it tested the new search twice and read 147. The lane now says `off` out loud. |
+| T20 | Pass 8 MCP cases, 655-crystal fish, two runs, same results: the held-once word, the number, and the just-eaten word and number are all FOUND. A made-up word gets "no signal". `top=-1` now returns nothing (2.6.0: nearly everything). Finding 24 is half closed: seven words with only "for" and "with" held still get 344 matches (loudness 0.06), and `fish_match` still answers the same question at 0.676 while missing a word the store holds. |
+| T21 | Unchanged from 2.6.0: `top=100000` returns everything; the same line eaten twice is stored twice; 200 KB is cut to 32,768 characters and says so in `chars_dropped`; wrong types drop the connection on `http` (3 of 3); `http` `/health` gives no version; `watch` eats a random binary and its log is empty after a stop; `/match` is silent on a short question. |
+| T22 | Large fish (9,954 crystals, copy): 600 questions of random words from one memory each. With no switch and with `on` the counts are the same: right memory in the first two for 136 of 300 (words) and 105 of 300 (with a number), the same as the tested fix 63f7938. The old search (`off`) on 60 four-word questions, a separate sample: answered 38, right memory in the first ten for 2 (matched by text; matching by id undercounts it, because it can return a twin copy). |
+
+Not tested on 2.7.0 here: writing to a real fish, upgrading a state folder in place, vizmem, long running, and a fish larger than 9,954 crystals.
+
 ## Not tested
 
 `seal`, `update`, `feedback`, `bridge` (by the sheet's rules); `room`, `listen`, `watch`, `demo`, `serve` over MCP; vizmem beyond `list`; speed; two callers at once; a real fish moved from 2.4.2 to 2.6.0; `school` with more than one member. Rows named "runs" check a clean exit and the usual heading, not whether the content is good. The practice questions in the harness are mine, so they show what broke, not how good recall is.
