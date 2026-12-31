@@ -10,6 +10,38 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ---
 
+## [2.7.0] - 2026-12-31
+
+### Changed
+
+- **`taste` looks for your words first.** Until now it ranked memories by likeness of meaning, and a word the fish held
+  only once often did not come back at all. The exact-word search (BM25, in the package since 2.4.0 behind
+  `LINAFISH_TASTE_SPARSE=on`) is now what answers: on the command line, over MCP (`fish_taste`), `http` and `converse`.
+  Set `LINAFISH_TASTE_SPARSE=off` to get the old search back. If you already run with `=on`, only the number fix below
+  changes for you.
+- What to expect from the change:
+  - A word nobody fed the fish gets "no signal", not five loosely related memories.
+  - A fish fed one document answers. The old search needed a second document before it could.
+  - `relevance` is scaled to the best hit, so the first match always reads 1.0. Read `loudness` for how much of the
+    question was found together in one memory.
+  - A command that runs once builds the word index each time: about 3 seconds more on a fish of 20,000 memories
+    (measured: 3.1 s to load, 2.9 s for the first question, 0.1 s for the next). A server builds it once.
+  - `fish_match` and `recall` are separate searches and did not change. `fish_match` still answers little for a
+    question of a few words.
+- `taste` with `top=0` returns no matches on the exact-word search, as it always did on the old one. It used to return
+  every memory sharing a word with the question.
+
+### Fixed
+
+- The exact-word search could not find a number. Its index kept letters only, so "127 of 127", a date or a port never
+  matched. It keeps digits now. A name with a number stuck to it ("Qwen3", "7pm") is found whole and by its parts of two
+  characters or more.
+
+### Known limit
+
+- `grounding.band` is still not a yes or a no. On the exact-word search a sentence made up from words the fish holds can
+  read `grounded`, because each word is found. Read the matches and check the source.
+
 ## [2.6.0] - 2026-12-20
 
 ### Added

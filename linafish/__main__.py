@@ -427,7 +427,7 @@ def cmd_recall(args):
 
 
 def cmd_ask(args):
-    """Ask your fish a question. Semantic search — finds meaning, not just words."""
+    """Ask your fish a question. Looks for the words you ask with (LINAFISH_TASTE_SPARSE=off: by meaning)."""
     engine = _resolve_engine(args)
     if not engine.fish.crystals:
         print("Fish is empty. Feed it first.")
@@ -3689,7 +3689,7 @@ def main():
     recall_p.add_argument("--top", type=int, default=10, help="Max results")
 
     # ask — semantic search
-    ask_p = sub.add_parser("ask", help="Ask your fish a question — finds meaning, not just words")
+    ask_p = sub.add_parser("ask", help="Ask your fish a question — finds the memories that hold your words")
     ask_p.add_argument("question", help="What to ask")
     ask_p.add_argument("-n", "--name", help="Fish name (default: the one fish in the state dir)")
     ask_p.add_argument("--state-dir", type=_user_path, help="State directory")

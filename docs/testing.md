@@ -1,6 +1,6 @@
 # Testing
 
-997 tests on the 2.6.0 tree (2026-12-20). A full run takes one to two minutes on a desktop machine.
+1007 tests on the 2.7.0 tree (2026-12-31). A full run takes one to two minutes on a desktop machine.
 Counts change as tests are added; regenerate them instead of trusting this page:
 
 ```bash
