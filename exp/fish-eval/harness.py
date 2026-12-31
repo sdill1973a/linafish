@@ -120,6 +120,8 @@ def blind(g, port):
         row(g, f"held/{kind}: {q}", ok, f"rank {hits[0] if hits else '-'} band {(d.get('grounding') or {}).get('band')} n={d.get('match_count')}")
     d = js(call(port, "POST", "/taste", {"text": "Qm9v Zm9x", "format": "json", "top": 5, "no_heat": True})[1]) or {}
     row(g, "a picture stored as text is not indexed as words", not any("pasted a picture" in m.get("text", "") for m in d.get("matches", [])), f"n={d.get('match_count')}")
+    d = js(call(port, "POST", "/taste", {"text": "zzq9", "format": "json", "top": 5, "no_heat": True})[1]) or {}
+    row(g, "a made-up name with a digit in it returns no rows", not d.get("matches"), f"n={d.get('match_count')}")
     for q in ABSENT:
         d = js(call(port, "POST", "/taste", {"text": q, "format": "json", "top": 5, "no_heat": True})[1]) or {}
         band = (d.get("grounding") or {}).get("band"); ok = not d.get("matches") or band != "grounded"; tally.setdefault("absent", []).append(ok)
@@ -131,6 +133,7 @@ def main():
     b = Box(a.repo); ver = b.cli("--version")[1].strip(); print("version that answered:", ver, "| python", sys.version.split()[0], "|", sys.platform)
     src = b.root / "writing"; src.mkdir()
     for i, t in enumerate([f[1] for f in FACTS] + FILLER): (src / f"note_{i:03}.md").write_text(t + "\n", encoding="utf-8")
+    (src / "digit.md").write_text("Nine crates came off the cart, and crate 9 was the heavy one.\n", encoding="utf-8")
     (src / "pasted.md").write_text(f"Somebody pasted a picture of the slipway in here {BLOB} and then went home.\n", encoding="utf-8")
     st = b.root / "state"; N = "practice"; S = ["-n", N, "--state-dir", st]
     G = "cli"
