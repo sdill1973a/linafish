@@ -23,6 +23,8 @@ What held up: malformed JSON, empty text and a missing field all get a clean 400
 
 Not yet run: the write-side verbs (compact, revectorize, live, revert, fuse, absorb, listen, session, school eat), the MCP server (`serve`), `http` (the second server), `watch`, vizmem, the repo's test suite (running now), and any blind question set written by another mind.
 
+Update 13:45 CST: the MCP server, `watch`, vizmem and `http` are run in Pass 8 below. vizmem `mint` and `sketch` were run only to their failure path (no image lane was given; nothing was rendered).
+
 ## Pass 1: served routes, live fish (34,613 crystals, exact-word route on)
 
 | route | case | status | ms | bytes | json | shape |
@@ -241,3 +243,91 @@ Not done: THX's 600-phrase quote check (T14) rerun with the repair; "1,662" aske
 
 **Pass 7, second cut (13:08 CST, from Olorina's hand run of the tokenizer on .35).** She saw one-character parts going in ("s465" gave "s"). Measured here on the same fish: with them, a made-up joined name was no longer a plain nothing ("zzq9" reached 7,966 notes through the "9"), where 2.6.0 and 7e66ddc both returned nothing. A part must now be two characters or more; the whole word is always kept. Test written first and failed. After: "zzq9" and "s465" return nothing on the test notes; "7 pm" still finds "7pm" (through "pm"); harness 143 of 155, same 12; full suite 998 passed, 7 skipped, 1 xfailed; the fish's index 170,695 distinct terms, 6,868,741 postings, 112 MB. Single letters and digits that stand alone in the text are still words, as single letters already were on 2.6.0 ("s" sits in 22,915 of 34,641 notes there, from possessives). Her other reads stand and are not changed: "1,662" and "1662" share no term; a version, decimal or address is found only by its loose parts.
 
+
+
+## Pass 8: MCP `serve`, `watch`, vizmem, and `http` on scratch fish (13:45 CST 2026-12-31, installed 2.6.0 from the pipx binary, one run each)
+
+Scratch fish: 419 crystals eaten from 21 public markdown files of this repo. Every command had an explicit `--state-dir` and name. No live fish touched. Prober for the MCP part: `exp/fish-eval/probe_mcp.py` (raw JSON-RPC over stdio, tallies only).
+
+**MCP `serve` (stdio), 32 calls**
+
+| Check | Result |
+|---|---|
+| initialize | answers, protocol 2024-11-05, serverInfo carries version 2.6.0 |
+| tools/list | 5 tools: fish_pfc, fish_eat, fish_taste, fish_match, fish_health |
+| resources/list, prompts/list, unknown method | clean -32601 each |
+| ping | answers |
+| Anything but JSON on stdout | 0 lines |
+| Closes when stdin closes | yes, 31 ms, exit 0 |
+| Tracebacks on stderr | 0 |
+| Wrong types (top as a string, text as a number or list, eat text as a number), unknown tool | clean `isError` reply each time; the server stays up |
+| A word held once in the store | NOT found ("No resonance found"), by taste and by match; CLI `recall` finds it |
+| A number held in the store | not found ("Text too short or no signal detected") |
+| A made-up word | "No resonance found": the same words the held word got |
+| Real words the store does not hold | taste: a ranked list, "Matches: 404"; match (the "tight" one): a hit at 0.488 |
+| top=0 | "No resonance found" |
+| top=-1 | 1,089 lines back |
+| top=100000 | 1,094 lines back, 54 KB on a 420-crystal fish |
+| Eat one new line | added, persisted to the crystals file |
+| Find it by its new word, by its number | no, no |
+| Find it by words the store already knew | yes |
+| Eat the same line again | added again (2 copies; CLI `eat` of a held passage skips it) |
+| Eat 200 KB in one call | reply says 1 crystal added; 84% was dropped, said only on stderr |
+| git commits in the state dir after 4 eats | unchanged (2 before, 2 after) |
+
+**`watch`, 3-second interval**
+
+| Check | crystals | commits |
+|---|---|---|
+| Start, 2 files present | 22 | 1 |
+| Third file dropped | 28 | 1 |
+| Nothing changed, 3 intervals | 28 | 1 |
+| One line appended to a file | 29 | 1 |
+| Same file touched, same bytes | 29 | 1 |
+| A 20 KB random binary, an empty file, a file in a subfolder, a .txt | 56 | 1 |
+| A file removed | 56 | 1 |
+| An exact copy under a new name | 56 | 1 |
+| SIGTERM | exits, 143 | |
+
+**vizmem**
+
+| Check | Result | exit |
+|---|---|---|
+| list on an empty sketchpad | says it is empty | 0 |
+| bind an image | bound | 0 |
+| bind it again without `--rebind` | refused, says why | 0 |
+| bind with `--rebind` | bound; list shows the new meaning only | 0 |
+| bind a missing image | refused | 0 |
+| bind an empty meaning | refused | 0 |
+| bind a JSON file as an image | bound, listed as an image | 0 |
+| mint with no image lane reachable | clean message | 1 |
+| sketch with no fish server reachable | clean message | 1 |
+| git commits after 4 binds | 5 | |
+
+**`http` (the second server), THX's `probe_http.py --write-ok`, 47 rows on this box**
+
+| Check | Result |
+|---|---|
+| Rows answered as a server should (200, 400 or 404 with a body) | 44 of 47 |
+| Wrong types (top as a string, text as a number, text as a list) | 3 of 3 drop the connection, 3 tracebacks in the server log (finding 3, on this server too) |
+| `/health` version | not reported (finding 1, on this server too) |
+| `/recall_episodic`, `/minds`, `/crystals`, `/moment/<id>` | 404: not on this server |
+| Finds what it just ate, by words | yes |
+| Finds it by its number | no (finding 4) |
+| Same query three times | identical |
+| Stops on SIGTERM | yes |
+
+| # | Finding |
+|---|---|
+| 24 | Over MCP a word the store holds once is answered with the same "No resonance found" as a made-up word, while real words the store does not hold get a ranked list (404 "matches") and a 0.488 hit from the tool described as tight. The MCP caller cannot tell held from not held in either direction. Same family as finding 6, worse: here the held word is the one that gets nothing. |
+| 25 | `fish_taste` has no ceiling and an odd floor: top=-1 and top=100000 return nearly the whole store, top=0 returns "No resonance found". (Converse: finding 2.) |
+| 26 | `fish_eat` takes the same line twice and stores two copies; the CLI skips a passage it already holds. |
+| 27 | `fish_eat` of 200 KB keeps the first 32,768 characters and reports one crystal added. The 84% dropped is said on stderr only, which an MCP client does not show the model. |
+| 28 | `watch` eats a random binary file as a crystal. |
+| 29 | `watch` labels sources two ways in one run: files present at start carry the folder as source, files dropped later carry the bare file name (no folder, so two files of one name in different subfolders look the same). |
+| 30 | `watch` printed nothing to a redirected stdout in 80 seconds and 8 events; whatever it logs is lost on SIGTERM. |
+| 31 | vizmem `bind` exits 0 on every refusal (already bound, missing image, empty meaning), so a script cannot tell a bind from a refusal. It also binds a file that is not an image. |
+
+What held up: the MCP server speaks clean JSON-RPC, refuses bad input without falling over (the converse and `http` servers drop the connection on the same input), and leaves when its client does. `watch` did not re-eat an unchanged or touched file, ate only the new line of a grown file, skipped an exact copy, and made no commit per eat. vizmem refuses to overwrite a meaning without `--rebind`, and fails cleanly with no image lane.
+
+Not done: vizmem `mint` and `sketch` with a real image lane (not rendered: the lane shares the box's one GPU pool); `watch` over hours or on a large folder; `serve --feed`; `http --bind lan`; any of this on a real fish. One run each, one box.
