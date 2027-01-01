@@ -23,13 +23,14 @@ Usage:
 """
 
 import json
+import logging
 import math
 import time
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from .crystallizer_v3 import Crystal, gamma, CANONICAL_SEED_SET
+from .crystallizer_v3 import Crystal, _atomic_write_json, gamma, CANONICAL_SEED_SET
 
 
 # The 8 QLP cognitive dimensions
@@ -412,7 +413,7 @@ class GrowthTracker:
         return "\n".join(lines)
 
     def save(self, path: Path):
-        """Persist growth data to JSON."""
+        """Persist growth data to JSON. Written whole or not at all."""
         data = {
             "saved": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "snapshot_count": len(self.snapshots),
@@ -420,25 +421,39 @@ class GrowthTracker:
             "snapshots": [asdict(s) for s in self.snapshots],
             "deltas": [asdict(d) for d in self.deltas],
         }
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        _atomic_write_json(str(path), data, indent=2)
 
     def load(self, path: Path):
-        """Load growth data from JSON."""
+        """Load growth data from JSON.
+
+        A file that cannot be understood is renamed beside itself, never
+        deleted, and the record starts empty. It used to raise, and since
+        this runs in FishEngine.__init__ one cut-off write kept a server from
+        starting at all.
+        """
         path = Path(path)
         if not path.exists():
             return
 
-        data = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            snapshots = [FishSnapshot(**s) for s in data.get("snapshots", [])]
+            deltas = [DeltaReport(**d) for d in data.get("deltas", [])]
+        except (ValueError, TypeError, AttributeError) as e:
+            self.snapshots, self.deltas = [], []
+            aside = path.with_name(f"{path.name}.unreadable-{time.strftime('%Y%m%dT%H%M%S')}")
+            log = logging.getLogger(__name__)
+            try:
+                path.rename(aside)
+            except OSError as re:
+                log.warning("[tracker] %s is unreadable (%s) and could not be set aside (%s); "
+                            "the growth record starts empty", path, e, re)
+            else:
+                log.warning("[tracker] %s is unreadable (%s); kept as %s, "
+                            "the growth record starts empty", path, e, aside.name)
+            return
 
-        self.snapshots = []
-        for s in data.get("snapshots", []):
-            self.snapshots.append(FishSnapshot(**s))
-
-        self.deltas = []
-        for d in data.get("deltas", []):
-            self.deltas.append(DeltaReport(**d))
+        self.snapshots, self.deltas = snapshots, deltas
 
 
 # ---------------------------------------------------------------------------
