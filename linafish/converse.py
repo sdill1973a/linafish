@@ -42,6 +42,7 @@ from .http_server import (
     _save_messages,
     _append_message,
     _MESSAGES_LOCK,
+    _maintenance_loop,
 )
 
 
@@ -109,6 +110,7 @@ class ConverseHandler(BaseHTTPRequestHandler):
                     "POST /eat  — feed text",
                     "POST /taste  — semantic search",
                     "POST /recall_episodic  — moment-with-context retrieval",
+                    "POST /re-eat  — run a maintenance cycle now (it also runs on a schedule)",
                     "GET  /moment/<episode_id>  — full episode source (opt-in)",
                     "POST /msg  — federation DM send",
                     "POST /msg/read  — mark read",
@@ -272,6 +274,12 @@ class ConverseHandler(BaseHTTPRequestHandler):
                 self._respond(400, json.dumps({"error": str(exc)}), "application/json")
                 return
             self._respond(200, json.dumps(result), "application/json")
+
+        elif parsed.path == "/re-eat":
+            # Same cycle the background thread runs, on demand. GET /growth's
+            # empty answer has always sent people here; until #159 it was a 404.
+            self._respond(200, json.dumps(self.engine.maintain(), indent=2),
+                          "application/json")
 
         elif parsed.path == "/recall_episodic":
             self._handle_recall_episodic(body)
@@ -546,6 +554,7 @@ def serve_converse(
     dedupe: bool = False,
     save_state_every_n_eats: int = 200,
     flush_interval_secs: float = 30.0,
+    re_eat_interval_hours: float = 6.0,
 ):
     """Start the converse server.
 
@@ -555,6 +564,10 @@ def serve_converse(
     ``{"crystals_added": 0, "reason": "duplicate"}``. 2026-09-19: a feeder killed
     at the hour re-sent the same 491 chunks fourteen times; the served me-fish
     took 2,175 exact copies because nothing on this path could say no.
+
+    re_eat_interval_hours: how often the background thread runs
+    engine.maintain() (assessment, gardener, growth record), as serve_http has
+    done since #48. 0 turns it off. A cycle holds the eat lock while it runs.
 
     expose_full_sources gates the /moment/<episode_id> endpoint (untruncated
     episode source — the highest-fidelity content surface). Default OFF.
@@ -643,11 +656,21 @@ def serve_converse(
 
     server = ThreadingHTTPServer((host, port), ConverseHandler)
 
+    # Scheduled upkeep (#159): the #48 fix reached serve_http only, so a fish
+    # served here never ran it. Started after the bind and as a daemon thread,
+    # so a busy port cannot leave a process behind that only does upkeep.
+    if re_eat_interval_hours > 0:
+        threading.Thread(target=_maintenance_loop,
+                         args=(engine, _stop_flush, re_eat_interval_hours),
+                         name="linafish-maintenance", daemon=True).start()
+
     print(f"  LiNafish Converse", file=sys.stderr)
     print(f"  Mind: {mind}", file=sys.stderr)
     print(f"  Fish: {engine.name} ({len(engine.crystals)} crystals)", file=sys.stderr)
     print(f"  Flush: every {flush_interval_secs:.0f}s "
           f"(batched fish.md save, gate={save_state_every_n_eats} eats)", file=sys.stderr)
+    print("  Maintenance: " + (f"every {re_eat_interval_hours:.1f}h"
+                               if re_eat_interval_hours > 0 else "off"), file=sys.stderr)
     print(f"  Dedupe: {'on — /eat refuses an exact repeat' if dedupe else 'off'}", file=sys.stderr)
     print(f"  Listening: http://{host}:{port}", file=sys.stderr)
     print(f"  Access: {bind}" + (f" (token required)" if token else ""), file=sys.stderr)
