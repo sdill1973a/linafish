@@ -40,6 +40,7 @@ import os
 import signal
 import sys
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -484,11 +485,38 @@ class FishHandler(BaseHTTPRequestHandler):
             return
 
 
+# A cycle that is already due waits this long after start, so it does not land
+# on a server that is still warming up.
+_MAINTENANCE_SETTLE_SECS = 120
+
+
+def _first_maintenance_wait(engine: "FishEngine", interval_secs: float) -> float:
+    """Seconds until this fish is next due for upkeep, read from the fish.
+
+    The loop used to wait a full interval from process start, so a server
+    restarted more often than the interval never ran a cycle (#161). The last
+    growth snapshot is the record of the last cycle, and it outlives the
+    process. No snapshot, or one that cannot be read, means due now. A snapshot
+    dated in the future (the clock moved) waits one interval, never longer.
+    """
+    settle = min(_MAINTENANCE_SETTLE_SECS, interval_secs)
+    snapshots = getattr(getattr(engine, "tracker", None), "snapshots", None)
+    if not snapshots:
+        return settle
+    try:
+        # FishSnapshot writes local time with no zone.
+        last = time.mktime(time.strptime(snapshots[-1].timestamp, "%Y-%m-%dT%H:%M:%S"))
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return settle
+    return min(max(interval_secs - (time.time() - last), settle), interval_secs)
+
+
 def _maintenance_loop(engine: "FishEngine", stop_evt: threading.Event,
                       interval_hours: float) -> None:
     """Background self-maintenance for HTTP daemon deployments.
 
-    Fires engine.maintain() on a fixed schedule and emits QLP-notation output
+    Fires engine.maintain() on a fixed schedule, counted from the fish's last
+    cycle and not from process start (#161), and emits QLP-notation output
     so growth is legible in the daemon log without a separate monitor.
 
     It called engine.re_eat() until 2026-08-01, and therefore did nothing at
@@ -507,9 +535,15 @@ def _maintenance_loop(engine: "FishEngine", stop_evt: threading.Event,
     epoch = 0
     interval_secs = int(interval_hours * 3600)
 
-    while not stop_evt.wait(interval_secs):
+    wait_secs = _first_maintenance_wait(engine, interval_secs)
+
+    while not stop_evt.wait(wait_secs):
         if getattr(engine, "_shutdown_pending", False) or getattr(engine, "_save_in_progress", False):
+            # Still due. Try again shortly: a full interval here could outlast
+            # the process, which is the gap #161 closes.
+            wait_secs = min(_MAINTENANCE_SETTLE_SECS, interval_secs)
             continue
+        wait_secs = interval_secs
 
         try:
             result = engine.maintain()
