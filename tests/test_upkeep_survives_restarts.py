@@ -28,7 +28,7 @@ def _fish(*stamps):
     ([7 * HOUR], SETTLE),          # overdue
     ([2 * HOUR], 4 * HOUR),        # waits out the rest
     ([9 * HOUR, HOUR], 5 * HOUR),  # the last one counts
-    ([-50 * HOUR], 6 * HOUR),      # clock moved back
+    ([-50 * HOUR], SETTLE),        # clock moved back
 ])
 def test_first_wait(ages, expected):
     fish = _fish(*map(_stamp, ages))  # stamped here: at collection they would age with the suite

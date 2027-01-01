@@ -496,8 +496,9 @@ def _first_maintenance_wait(engine: "FishEngine", interval_secs: float) -> float
     The loop used to wait a full interval from process start, so a server
     restarted more often than the interval never ran a cycle (#161). The last
     growth snapshot is the record of the last cycle, and it outlives the
-    process. No snapshot, or one that cannot be read, means due now. A snapshot
-    dated in the future (the clock moved) waits one interval, never longer.
+    process. No snapshot, one that cannot be read, or one dated in the future
+    (the clock moved) means due now: waiting on any of them would starve a
+    server that restarts often.
     """
     settle = min(_MAINTENANCE_SETTLE_SECS, interval_secs)
     snapshots = getattr(getattr(engine, "tracker", None), "snapshots", None)
@@ -508,7 +509,8 @@ def _first_maintenance_wait(engine: "FishEngine", interval_secs: float) -> float
         last = time.mktime(time.strptime(snapshots[-1].timestamp, "%Y-%m-%dT%H:%M:%S"))
     except (AttributeError, TypeError, ValueError, OverflowError):
         return settle
-    return min(max(interval_secs - (time.time() - last), settle), interval_secs)
+    age = time.time() - last
+    return settle if age < 0 else max(interval_secs - age, settle)
 
 
 def _maintenance_loop(engine: "FishEngine", stop_evt: threading.Event,
