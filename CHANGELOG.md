@@ -10,6 +10,16 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **A fish served with `linafish converse` now gets its upkeep.** Every 6 hours `linafish http` runs the assessment, the
+  gardener and the growth record (the fix for #48); `converse` never did. It does now, on the same schedule.
+  `serve_converse(re_eat_interval_hours=0)` turns it off. An `/eat` that arrives during a cycle waits for it: on a copy
+  of a 34,935-crystal fish a cycle took 1.5 seconds (#159).
+- `POST /re-eat` works on the converse server. `GET /growth` was already telling people to use it (#159).
+
 ## [2.7.0] - 2026-12-31
 
 ### Changed
