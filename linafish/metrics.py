@@ -477,7 +477,7 @@ def _coupling_stats(crystals: List[Crystal]) -> Tuple[float, float]:
             edge_key = tuple(sorted([c.id, coupled_id]))
             if edge_key not in seen_edges:
                 seen_edges.add(edge_key)
-                total_gamma += g
+                total_gamma += float(g)  # plain, for the same reason as in _dimension_distribution
                 edge_count += 1
 
     n = len(crystals)
@@ -509,7 +509,9 @@ def _dimension_distribution(crystals: List[Crystal]) -> Dict[str, float]:
             continue
         count += 1
         for i in range(min(len(vec), len(DIMENSIONS))):
-            accum[i] += abs(vec[i])  # abs because dimensions are magnitudes
+            # abs because dimensions are magnitudes; float() because a sidecar vector holds numpy float32,
+            # which survives the sum on numpy 2 and which json refuses
+            accum[i] += abs(float(vec[i]))
 
     if count > 0:
         for i, dim in enumerate(DIMENSIONS):

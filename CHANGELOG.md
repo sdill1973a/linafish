@@ -21,6 +21,9 @@ Dill](https://github.com/sdill1973a/linafish#what-this-is).
 - **Upkeep no longer depends on how long the server stays up.** The wait started over at every start, so a server restarted
   more often than every 6 hours never ran a cycle, and nothing said so. It now counts from the fish's last growth record:
   overdue runs two minutes after start, not yet due waits out the rest (#161).
+- **With `LINAFISH_LIGHT_VECTORS=on` and numpy 2, upkeep no longer breaks `/health`.** The averages came out as numpy
+  numbers, which cannot be written as JSON: the growth record was not saved, and `/health` returned nothing from the first
+  cycle on. Found on a live fish by Olorina. The setting is off by default.
 - **A growth record cut off mid-write no longer stops a fish from starting.** The record is now written whole or not at all,
   and one that cannot be read is renamed beside itself, kept, and started fresh. Found by Olorina while reviewing #161's fix.
 - `POST /re-eat` works on the converse server. `GET /growth` was already telling people to use it (#159).
